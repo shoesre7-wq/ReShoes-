@@ -1,0 +1,358 @@
+name: Publish Prebuilt Android Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "apk-distribution/app-debug.apk"
+      - "apk-distribution/app-debug.apk.sha256"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-apk-release
+  cancel-in-progress: false
+
+env:
+  APP_NAME: "ReShoes Technician"
+  APP_ID: "com.aistudio.reshoestech.krmvqz"
+  APK_DIR: "apk-distribution"
+  APK_FILENAME: "app-debug.apk"
+  SHA_FILENAME: "app-debug.apk.sha256"
+  ARTIFACT_NAME: "reshoes-technician-debug-apk-${{ github.run_number }}-${{ github.run_attempt }}"
+
+jobs:
+  validate-and-package-apk:
+    name: Validate Prebuilt APK & Upload Verified Artifact
+    runs-on: ubuntu-latest
+    outputs:
+      apk_bytes: ${{ steps.validate.outputs.apk_bytes }}
+      apk_size_display: ${{ steps.validate.outputs.apk_size_display }}
+      sha256: ${{ steps.validate.outputs.sha256 }}
+      version_name: ${{ steps.validate.outputs.version_name }}
+      version_code: ${{ steps.validate.outputs.version_code }}
+
+    steps:
+      - name: Checkout repository
+        id: checkout
+        uses: actions/checkout@v6
+
+      - name: Validate prebuilt APK, SHA-256 checksum, metadata, and archive integrity
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="${APK_DIR}/${APK_FILENAME}"
+          SHA_PATH="${APK_DIR}/${SHA_FILENAME}"
+
+          if [[ ! -f "$APK_PATH" || ! -s "$APK_PATH" ]]; then
+            echo "::error::Prebuilt APK not found or empty at ${APK_PATH}."
+            echo "failed_stage=APK existence & size check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ ! -f "$SHA_PATH" || ! -s "$SHA_PATH" ]]; then
+            echo "::error::SHA-256 checksum file not found or empty at ${SHA_PATH}."
+            echo "failed_stage=SHA-256 file existence check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          APK_BYTES=$(stat -c '%s' "$APK_PATH")
+          APK_MB=$(awk -v b="$APK_BYTES" 'BEGIN { printf "%.2f MB", b / 1048576 }')
+          ACTUAL_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          RECORDED_LINE=$(tr -d '\r' < "$SHA_PATH" | sed '/^[[:space:]]*$/d')
+          LINE_COUNT=$(printf '%s\n' "$RECORDED_LINE" | wc -l)
+
+          echo "APK Path      : ${APK_PATH}"
+          echo "APK Size      : ${APK_MB} (${APK_BYTES} bytes)"
+          echo "Checksum File : ${SHA_PATH}"
+          echo "Checksum Entry: ${RECORDED_LINE}"
+          echo "Actual SHA-256: ${ACTUAL_SHA256}"
+
+          if [[ "$LINE_COUNT" -ne 1 ]]; then
+            echo "::error::${SHA_PATH} must contain exactly one SHA-256 checksum entry (found ${LINE_COUNT} lines)."
+            echo "failed_stage=SHA-256 checksum file format validation" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          EXPECTED_SHA256=$(printf '%s\n' "$RECORDED_LINE" | awk '{print $1}')
+          RECORDED_TARGET=$(printf '%s\n' "$RECORDED_LINE" | awk '{print $2}' | sed 's/^\*//')
+
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Invalid SHA-256 digest format in ${SHA_PATH}: '${EXPECTED_SHA256}'."
+            echo "failed_stage=SHA-256 checksum format validation" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ "$RECORDED_TARGET" != "$APK_FILENAME" ]]; then
+            echo "::error::Invalid target filename in ${SHA_PATH}: found '${RECORDED_TARGET}', expected basename '${APK_FILENAME}'. Regenerate inside ${APK_DIR} using: sha256sum ${APK_FILENAME} > ${SHA_FILENAME}"
+            echo "failed_stage=SHA-256 target filename path validation" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          echo "Verifying SHA-256 checksum inside ${APK_DIR}..."
+          if ! (cd "$APK_DIR" && sha256sum -c "$SHA_FILENAME"); then
+            echo "::error::SHA-256 checksum mismatch for ${APK_PATH} (expected=${EXPECTED_SHA256}, actual=${ACTUAL_SHA256}, size=${APK_BYTES} bytes)."
+            echo "failed_stage=SHA-256 checksum verification" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          echo "Verifying APK zip archive structure..."
+          if ! unzip -tq "$APK_PATH"; then
+            echo "::error::APK archive structure validation failed for ${APK_PATH}."
+            echo "failed_stage=APK archive integrity verification (unzip -tq)" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          VERSION_NAME="unknown"
+          VERSION_CODE="unknown"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT2_BIN=""
+          if [[ -n "$SDK_ROOT" && -d "${SDK_ROOT}/build-tools" ]]; then
+            AAPT2_BIN=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+
+          if [[ -n "$AAPT2_BIN" && -x "$AAPT2_BIN" ]]; then
+            echo "Inspecting APK manifest metadata using ${AAPT2_BIN}..."
+            BADGING_FULL=$("$AAPT2_BIN" dump badging "$APK_PATH")
+            BADGING=$(printf '%s\n' "$BADGING_FULL" | sed -n '1,5p')
+            echo "$BADGING"
+            ACTUAL_APP_ID=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+            VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+            VERSION_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+            if [[ "$ACTUAL_APP_ID" != "$APP_ID" ]]; then
+              echo "::error::APK Application ID mismatch: expected '${APP_ID}', found '${ACTUAL_APP_ID}'."
+              echo "failed_stage=APK Application ID verification" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            echo "Verified Application ID: ${ACTUAL_APP_ID} (versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
+          else
+            echo "aapt2 not found under ANDROID_HOME/ANDROID_SDK_ROOT; skipping optional aapt2 badging check."
+          fi
+
+          echo "apk_bytes=${APK_BYTES}" >> "$GITHUB_OUTPUT"
+          echo "apk_size_display=${APK_MB} (${APK_BYTES} bytes)" >> "$GITHUB_OUTPUT"
+          echo "sha256=${ACTUAL_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Source validation succeeded: ${APK_MB} (${APK_BYTES} bytes), SHA-256=${ACTUAL_SHA256}"
+
+      - name: Upload verified APK and SHA-256 checksum together as artifact
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: |
+            apk-distribution/app-debug.apk
+            apk-distribution/app-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Write Validation Summary (Failure)
+        if: failure()
+        shell: bash
+        env:
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          FAILED_STAGE: ${{ steps.validate.outputs.failed_stage }}
+        run: |
+          CAUSE="Unknown workflow error"
+          if [[ "$VALIDATE_OUTCOME" == "failure" ]]; then
+            CAUSE="APK validation failed (${FAILED_STAGE:-see step logs})"
+          elif [[ "$UPLOAD_OUTCOME" == "failure" ]]; then
+            CAUSE="Artifact upload failed (check actions/upload-artifact logs)"
+          fi
+          {
+            echo "## Android Debug APK Release Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Publication Status** | FAILED |"
+            echo "| **Application** | ${APP_NAME} |"
+            echo "| **Application ID** | \`${APP_ID}\` |"
+            echo "| **Failure Stage** | ${CAUSE} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-release:
+    name: Verify Downloaded Artifact & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: validate-and-package-apk
+    env:
+      DIST_DIR: "dist-verified"
+
+    steps:
+      - name: Download verified APK and SHA-256 checksum artifact
+        id: download
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.DIST_DIR }}
+          digest-mismatch: error
+
+      - name: Verify downloaded APK checksum, byte parity, and archive integrity
+        id: verify-downloaded
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.validate-and-package-apk.outputs.sha256 }}
+          EXPECTED_BYTES: ${{ needs.validate-and-package-apk.outputs.apk_bytes }}
+        run: |
+          set -euo pipefail
+          APK_PATH="${DIST_DIR}/${APK_FILENAME}"
+          SHA_PATH="${DIST_DIR}/${SHA_FILENAME}"
+
+          if [[ ! -f "$APK_PATH" || ! -s "$APK_PATH" ]]; then
+            echo "::error::Downloaded APK missing or empty at ${APK_PATH}."
+            ls -laR "$DIST_DIR" || true
+            echo "failed_stage=Downloaded APK existence check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ ! -f "$SHA_PATH" || ! -s "$SHA_PATH" ]]; then
+            echo "::error::Downloaded SHA-256 file missing or empty at ${SHA_PATH}."
+            ls -laR "$DIST_DIR" || true
+            echo "failed_stage=Downloaded SHA-256 file existence check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          DOWNLOADED_BYTES=$(stat -c '%s' "$APK_PATH")
+          DOWNLOADED_SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+
+          echo "Downloaded APK : ${APK_PATH} (${DOWNLOADED_BYTES} bytes)"
+          echo "Expected Bytes : ${EXPECTED_BYTES}"
+          echo "Expected SHA256: ${EXPECTED_SHA256}"
+          echo "Actual SHA256  : ${DOWNLOADED_SHA256}"
+
+          echo "Running sha256sum -c inside ${DIST_DIR}..."
+          if ! (cd "$DIST_DIR" && sha256sum -c "$SHA_FILENAME"); then
+            echo "::error::SHA-256 checksum mismatch after artifact download for ${APK_PATH} (expected=${EXPECTED_SHA256}, actual=${DOWNLOADED_SHA256})."
+            echo "failed_stage=Downloaded artifact SHA-256 checksum verification" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ "$DOWNLOADED_BYTES" != "$EXPECTED_BYTES" ]]; then
+            echo "::error::APK size changed during artifact transfer (expected=${EXPECTED_BYTES} bytes, actual=${DOWNLOADED_BYTES} bytes)."
+            echo "failed_stage=Downloaded artifact byte-size parity check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          if [[ "$DOWNLOADED_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::APK SHA-256 changed during artifact transfer (expected=${EXPECTED_SHA256}, actual=${DOWNLOADED_SHA256})."
+            echo "failed_stage=Downloaded artifact cross-job SHA-256 parity check" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          echo "Re-verifying downloaded APK zip archive structure..."
+          if ! unzip -tq "$APK_PATH"; then
+            echo "::error::Downloaded APK archive structure validation failed for ${APK_PATH}."
+            echo "failed_stage=Downloaded APK archive integrity verification (unzip -tq)" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          echo "Downloaded artifact verification succeeded with 100% SHA-256 and byte parity."
+
+      - name: Publish GitHub Release with verified APK
+        id: publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_SIZE_DISPLAY: ${{ needs.validate-and-package-apk.outputs.apk_size_display }}
+          ACTUAL_SHA256: ${{ needs.validate-and-package-apk.outputs.sha256 }}
+          VERSION_NAME: ${{ needs.validate-and-package-apk.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate-and-package-apk.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          APK_PATH="${DIST_DIR}/${APK_FILENAME}"
+          SHA_PATH="${DIST_DIR}/${SHA_FILENAME}"
+          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          RELEASE_TITLE="${APP_NAME} Debug APK (Build #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})"
+          DIRECT_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/${APK_FILENAME}"
+
+          RELEASE_NOTES=$(cat <<EOF
+          ## ${APP_NAME} — Verified Android Debug APK
+
+          - **Application:** ${APP_NAME}
+          - **Application ID:** \`${APP_ID}\`
+          - **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)
+          - **Build Type:** Debug APK (compiled natively in Google AI Studio)
+          - **APK Size:** ${APK_SIZE_DISPLAY}
+          - **SHA-256:** \`${ACTUAL_SHA256}\`
+          - **Direct Download (Latest):** ${DIRECT_DOWNLOAD_URL}
+
+          ### Integrity Verification
+          To verify the downloaded APK locally, place \`${APK_FILENAME}\` and \`${SHA_FILENAME}\` in the same folder and run:
+          \`\`\`bash
+          sha256sum -c ${SHA_FILENAME}
+          \`\`\`
+          EOF
+          )
+
+          RELEASE_URL=$(gh release create "$RELEASE_TAG" \
+            "$APK_PATH" \
+            "$SHA_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$RELEASE_TITLE" \
+            --notes "$RELEASE_NOTES" \
+            --latest)
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
+          echo "direct_download_url=${DIRECT_DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Write Publication Summary (Success)
+        if: success()
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.publish.outputs.release_tag }}
+          RELEASE_URL: ${{ steps.publish.outputs.release_url }}
+          DIRECT_DOWNLOAD_URL: ${{ steps.publish.outputs.direct_download_url }}
+          APK_SIZE_DISPLAY: ${{ needs.validate-and-package-apk.outputs.apk_size_display }}
+          ACTUAL_SHA256: ${{ needs.validate-and-package-apk.outputs.sha256 }}
+        run: |
+          {
+            echo "## Android Debug APK Release Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Publication Status** | SUCCESSFUL |"
+            echo "| **Application** | ${APP_NAME} |"
+            echo "| **Application ID** | \`${APP_ID}\` |"
+            echo "| **Release Tag** | \`${RELEASE_TAG}\` |"
+            echo "| **APK Size** | ${APK_SIZE_DISPLAY} |"
+            echo "| **SHA-256** | \`${ACTUAL_SHA256}\` |"
+            echo "| **Artifact Verified** | Yes (\`${ARTIFACT_NAME}\`) |"
+            echo "| **GitHub Release Page** | ${RELEASE_URL} |"
+            echo "| **Direct Download Link** | ${DIRECT_DOWNLOAD_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write Publication Summary (Failure)
+        if: failure()
+        shell: bash
+        env:
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify-downloaded.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          FAILED_STAGE: ${{ steps.verify-downloaded.outputs.failed_stage }}
+        run: |
+          CAUSE="Unknown workflow error"
+          if [[ "$DOWNLOAD_OUTCOME" == "failure" ]]; then
+            CAUSE="Artifact download or server digest verification failed"
+          elif [[ "$VERIFY_OUTCOME" == "failure" ]]; then
+            CAUSE="Downloaded APK validation failed (${FAILED_STAGE:-see step logs})"
+          elif [[ "$PUBLISH_OUTCOME" == "failure" ]]; then
+            CAUSE="GitHub Release creation or asset upload failed (check repository Actions write permissions)"
+          fi
+          {
+            echo "## Android Debug APK Release Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Publication Status** | FAILED |"
+            echo "| **Application** | ${APP_NAME} |"
+            echo "| **Application ID** | \`${APP_ID}\` |"
+            echo "| **Failure Stage** | ${CAUSE} |"
+          } >> "$GITHUB_STEP_SUMMARY"
