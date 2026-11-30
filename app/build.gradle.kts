@@ -1,4 +1,9 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
   alias(libs.plugins.android.application)
@@ -146,3 +151,94 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+tasks.register("syncPrebuiltDebugApk") {
+  group = "distribution"
+  description = "Atomically copies debug APK to apk-distribution/app-debug.apk, regenerates UTF-8 LF SHA-256 checksum, and verifies ZIP + SHA-256 integrity."
+  dependsOn("assembleDebug")
+
+  val sourceApkFile = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+  val distDir = rootProject.layout.projectDirectory.dir("apk-distribution")
+
+  doLast {
+    val src = sourceApkFile.get().asFile
+    require(src.isFile && src.length() > 0L) {
+      "Debug APK not found or empty at ${src.absolutePath}"
+    }
+
+    fun verifyZipArchive(apk: File) {
+      ZipFile(apk).use { zip ->
+        val entries = zip.entries()
+        var entryCount = 0
+        var hasManifest = false
+        val buffer = ByteArray(8192)
+        while (entries.hasMoreElements()) {
+          val entry = entries.nextElement()
+          entryCount++
+          if (entry.name == "AndroidManifest.xml") hasManifest = true
+          zip.getInputStream(entry).use { input ->
+            while (input.read(buffer) != -1) {
+              // Read through each entry to verify CRC/decompression integrity
+            }
+          }
+        }
+        require(entryCount > 0 && hasManifest) {
+          "APK archive validation failed (entries=$entryCount, hasManifest=$hasManifest): ${apk.absolutePath}"
+        }
+      }
+    }
+
+    fun sha256Hex(file: File): String {
+      val digest = MessageDigest.getInstance("SHA-256")
+      file.inputStream().use { input ->
+        val buffer = ByteArray(8192)
+        var read = input.read(buffer)
+        while (read != -1) {
+          digest.update(buffer, 0, read)
+          read = input.read(buffer)
+        }
+      }
+      return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    verifyZipArchive(src)
+
+    val targetDir = distDir.asFile.apply { mkdirs() }
+    val apkName = "app-debug.apk"
+    val shaName = "app-debug.apk.sha256"
+    val destApk = File(targetDir, apkName)
+    val destSha = File(targetDir, shaName)
+    val tmpApk = File(targetDir, ".$apkName.tmp")
+    val tmpSha = File(targetDir, ".$shaName.tmp")
+
+    try {
+      src.copyTo(tmpApk, overwrite = true)
+      val hash = sha256Hex(tmpApk)
+      val expectedLine = "$hash  $apkName\n"
+      tmpSha.writeBytes(expectedLine.toByteArray(Charsets.UTF_8))
+
+      Files.move(
+        tmpApk.toPath(),
+        destApk.toPath(),
+        StandardCopyOption.REPLACE_EXISTING
+      )
+      Files.move(
+        tmpSha.toPath(),
+        destSha.toPath(),
+        StandardCopyOption.REPLACE_EXISTING
+      )
+
+      verifyZipArchive(destApk)
+      val verifiedHash = sha256Hex(destApk)
+      val recordedContent = destSha.readText(Charsets.UTF_8)
+      require(recordedContent == "$verifiedHash  $apkName\n") {
+        "Post-sync SHA-256 verification failed for ${destApk.absolutePath}"
+      }
+      logger.lifecycle("Synced ${destApk.name} (${destApk.length()} bytes) -> SHA-256: $verifiedHash")
+    } finally {
+      tmpApk.delete()
+      tmpSha.delete()
+    }
+  }
+}
+
