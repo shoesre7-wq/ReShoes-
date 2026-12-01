@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -21,6 +23,7 @@ data class SupabaseGatewayStatus(
     val configMessage: String = "",
     val realtimeState: SupabaseRealtimeConnectionState = SupabaseRealtimeConnectionState.DISCONNECTED,
     val pendingQueueCount: Int = 0,
+    val syncingQueueCount: Int = 0,
     val failedQueueCount: Int = 0,
     val conflictQueueCount: Int = 0,
     val lastSyncedAtMillis: Long? = null,
@@ -32,7 +35,8 @@ data class OfflineQueueFlushResult(
     val syncedCount: Int,
     val failedCount: Int,
     val conflictCount: Int,
-    val skippedUnconfigured: Boolean = false
+    val skippedUnconfigured: Boolean = false,
+    val hasRetryablePending: Boolean = false
 )
 
 data class SupabaseReconnectResult(
@@ -43,12 +47,13 @@ data class SupabaseReconnectResult(
 )
 
 /**
- * Unified Repository Gateway bridging UI/ViewModel -> Room Cache + Offline Pending Queue ->
- * Supabase PostgreSQL REST + Realtime (Phases 4, 5D, 6, 7).
+ * Unified Repository Gateway bridging Local-First Room Outbox -> Supabase PostgreSQL REST + Realtime.
  *
  * Guarantees:
  * - Never crashes or disrupts existing Firestore/Room flows when `SUPABASE_URL`/`SUPABASE_ANON_KEY`
- *   are not yet configured by Owner (safe rollback standby mode).
+ *   are not yet configured (safe standby mode).
+ * - Serializes queue drains via [flushMutex] so WorkManager and foreground sync can never emit
+ *   duplicate concurrent HTTP mutations.
  * - Deduplicates every offline/online write via unique `idempotencyKey` in Room `pending_sync_operations`.
  * - Tracks `SYNCED`, `PENDING`, `SYNCING`, `FAILED`, `CONFLICT` accurately and never marks an
  *   offline operation `SYNCED` until Supabase returns a confirmed HTTP 2xx server response.
@@ -56,11 +61,18 @@ data class SupabaseReconnectResult(
 class SupabaseRepositoryGateway(
     private val localDb: ReShoesDatabase,
     val config: SupabaseConfig = SupabaseConfig.fromBuildConfig(),
-    val restClient: SupabaseRestClient = SupabaseRestClient(config),
-    val realtimeClient: SupabaseRealtimeClient = SupabaseRealtimeClient(config)
+    val restClient: SupabaseRestClient = SupabaseRestClient(
+        config = config,
+        accessTokenProvider = { SupabaseClient.authOrNull?.currentAccessTokenOrNull() }
+    ),
+    val realtimeClient: SupabaseRealtimeClient = SupabaseRealtimeClient(
+        config = config,
+        accessTokenProvider = { SupabaseClient.authOrNull?.currentAccessTokenOrNull() }
+    )
 ) {
     private val pendingDao: PendingSyncDao get() = localDb.pendingSyncDao()
     val migrationEngine = SupabaseBackupAndMigrationEngine(localDb, restClient)
+    private val flushMutex = Mutex()
 
     /** Singleton `supabase-kt` SDK client (Auth, Postgrest, Realtime) shared app-wide. */
     val sdkClient: io.github.jan.supabase.SupabaseClient?
@@ -196,13 +208,7 @@ class SupabaseRepositoryGateway(
 
     /**
      * Enqueues a mutation into the persistent Room offline queue with strict [idempotencyKey] deduplication,
-     * and immediately attempts server sync when online + Supabase is configured.
-     *
-     * Returns the resulting [OfflineSyncStatus]:
-     * - [OfflineSyncStatus.SYNCED] ONLY after confirmed 2xx response from Supabase server.
-     * - [OfflineSyncStatus.PENDING] when offline, unconfigured, or transient network failure.
-     * - [OfflineSyncStatus.CONFLICT] on HTTP 409 / optimistic lock mismatch.
-     * - [OfflineSyncStatus.FAILED] on non-retryable 4xx / RLS denial.
+     * and optionally attempts immediate server sync when online + Supabase is configured.
      */
     suspend fun submitIdempotentMutation(
         idempotencyKey: String,
@@ -250,12 +256,15 @@ class SupabaseRepositoryGateway(
             return@withContext OfflineSyncStatus.PENDING
         }
 
-        executeSingleQueuedOperation(opEntity)
+        flushMutex.withLock {
+            executeSingleQueuedOperation(opEntity)
+        }
     }
 
     /**
-     * Replays all PENDING and retryable FAILED operations in strict chronological order
-     * once connectivity is restored (Phase 7).
+     * Replays all PENDING and retryable FAILED operations in strict priority + FIFO order
+     * (orders/payments/shoes/assignments first) once connectivity is available.
+     * Serialized via [flushMutex] to eliminate duplicate parallel transmissions.
      */
     suspend fun flushPendingQueue(isOnline: Boolean): OfflineQueueFlushResult = withContext(Dispatchers.IO) {
         if (!config.isConfigured) {
@@ -267,57 +276,114 @@ class SupabaseRepositoryGateway(
             return@withContext OfflineQueueFlushResult(0, 0, 0, 0)
         }
 
-        val queue = pendingDao.getRetryableOperationsOnce()
-        var synced = 0
-        var failed = 0
-        var conflict = 0
+        flushMutex.withLock {
+            val now = System.currentTimeMillis()
+            // Recover any SYNCING rows left behind if the OS killed the process mid-request
+            pendingDao.recoverStuckSyncingOperations(
+                staleBeforeMillis = now - 120_000L,
+                updatedAt = now
+            )
 
-        for (op in queue) {
-            if (op.retryCount >= 5) continue
-            when (executeSingleQueuedOperation(op)) {
-                OfflineSyncStatus.SYNCED -> synced++
-                OfflineSyncStatus.CONFLICT -> conflict++
-                OfflineSyncStatus.FAILED -> failed++
-                else -> Unit
+            val queue = pendingDao.getRetryableOperationsPrioritizedOnce(maxRetries = MAX_OUTBOX_RETRIES)
+            var synced = 0
+            var failed = 0
+            var conflict = 0
+            var retryablePending = false
+
+            for (op in queue) {
+                when (executeSingleQueuedOperation(op)) {
+                    OfflineSyncStatus.SYNCED -> synced++
+                    OfflineSyncStatus.CONFLICT -> conflict++
+                    OfflineSyncStatus.FAILED -> failed++
+                    OfflineSyncStatus.PENDING -> retryablePending = true
+                    OfflineSyncStatus.SYNCING -> Unit
+                }
             }
+
+            val sevenDaysAgo = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1_000L
+            pendingDao.pruneSyncedBefore(sevenDaysAgo)
+            refreshQueueCounters()
+
+            OfflineQueueFlushResult(
+                processedCount = queue.size,
+                syncedCount = synced,
+                failedCount = failed,
+                conflictCount = conflict,
+                hasRetryablePending = retryablePending
+            )
         }
+    }
 
-        val sevenDaysAgo = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1_000L
-        pendingDao.pruneSyncedBefore(sevenDaysAgo)
+    /**
+     * Resets all FAILED outbox operations back to PENDING (retryCount = 0) so the user
+     * can safely retry without losing any local data, then drains the queue if online.
+     */
+    suspend fun retryFailedOperations(isOnline: Boolean): OfflineQueueFlushResult = withContext(Dispatchers.IO) {
+        pendingDao.resetFailedForRetry(System.currentTimeMillis())
         refreshQueueCounters()
+        flushPendingQueue(isOnline = isOnline)
+    }
 
-        OfflineQueueFlushResult(
-            processedCount = queue.size,
-            syncedCount = synced,
-            failedCount = failed,
-            conflictCount = conflict
+    /**
+     * Resolves a CONFLICT operation by keeping the local device state and forcing an
+     * idempotent UPSERT back into the outbox queue.
+     */
+    suspend fun resolveConflictKeepLocal(
+        operationId: String,
+        isOnline: Boolean
+    ): OfflineSyncStatus = withContext(Dispatchers.IO) {
+        val op = pendingDao.findById(operationId) ?: return@withContext OfflineSyncStatus.FAILED
+        val now = System.currentTimeMillis()
+        pendingDao.resolveConflictState(
+            id = op.id,
+            newStatus = OfflineSyncStatus.PENDING.name,
+            note = null,
+            updatedAt = now
         )
+        refreshQueueCounters()
+        if (!config.isConfigured || !isOnline) {
+            return@withContext OfflineSyncStatus.PENDING
+        }
+        val refreshed = pendingDao.findById(operationId) ?: return@withContext OfflineSyncStatus.PENDING
+        flushMutex.withLock {
+            executeSingleQueuedOperation(refreshed.copy(operationType = "UPSERT", expectedVersion = null))
+        }
+    }
+
+    /**
+     * Marks a CONFLICT operation resolved after accepting the authoritative server record.
+     */
+    suspend fun markConflictAcceptedFromServer(operationId: String): Boolean = withContext(Dispatchers.IO) {
+        val updated = pendingDao.resolveConflictState(
+            id = operationId,
+            newStatus = OfflineSyncStatus.SYNCED.name,
+            note = "Diselesaikan dengan versi server",
+            updatedAt = System.currentTimeMillis()
+        )
+        refreshQueueCounters()
+        updated > 0
     }
 
     private suspend fun executeSingleQueuedOperation(op: PendingSyncOperationEntity): OfflineSyncStatus {
-        val now = System.currentTimeMillis()
+        val startedAt = System.currentTimeMillis()
         pendingDao.updateOperationState(
             id = op.id,
             status = OfflineSyncStatus.SYNCING.name,
             retryCount = op.retryCount,
             httpStatus = op.lastHttpStatus,
             error = null,
-            updatedAt = now
+            updatedAt = startedAt
         )
+        refreshQueueCounters()
 
         val payload = SupabaseJson.parseObject(op.payloadJson).orEmpty()
-        val onConflict = if (op.tableName == "service_catalog_items") {
-            "workshop_id,catalog_code"
-        } else {
-            "workshop_id,legacy_id"
-        }
+        val keyColumn = resolveKeyColumn(op.tableName)
+        val onConflict = "workshop_id,$keyColumn"
 
         val apiResult: SupabaseApiResult<List<Map<String, Any?>>> = when (op.operationType) {
             "UPDATE" -> restClient.updateWithOptimisticLock(
                 table = op.tableName,
-                matchFilters = mapOf(
-                    "legacy_id" to "eq.${op.recordLegacyId}"
-                ),
+                matchFilters = mapOf(keyColumn to "eq.${op.recordLegacyId}"),
                 patch = payload,
                 expectedVersion = op.expectedVersion,
                 moduleName = op.moduleName,
@@ -325,9 +391,7 @@ class SupabaseRepositoryGateway(
             )
             "DELETE" -> restClient.deleteRows(
                 table = op.tableName,
-                matchFilters = mapOf(
-                    "legacy_id" to "eq.${op.recordLegacyId}"
-                ),
+                matchFilters = mapOf(keyColumn to "eq.${op.recordLegacyId}"),
                 moduleName = op.moduleName,
                 userRole = op.actorRole
             )
@@ -341,6 +405,7 @@ class SupabaseRepositoryGateway(
         }
 
         val doneAt = System.currentTimeMillis()
+        val nextRetryCount = op.retryCount + 1
         val finalStatus = when (apiResult) {
             is SupabaseApiResult.Success -> {
                 pendingDao.updateOperationState(
@@ -358,7 +423,7 @@ class SupabaseRepositoryGateway(
                 pendingDao.updateOperationState(
                     id = op.id,
                     status = OfflineSyncStatus.CONFLICT.name,
-                    retryCount = op.retryCount + 1,
+                    retryCount = nextRetryCount,
                     httpStatus = apiResult.httpStatus,
                     error = apiResult.message,
                     updatedAt = doneAt
@@ -370,7 +435,7 @@ class SupabaseRepositoryGateway(
                 pendingDao.updateOperationState(
                     id = op.id,
                     status = OfflineSyncStatus.FAILED.name,
-                    retryCount = 5, // Non-retryable RLS denial
+                    retryCount = MAX_OUTBOX_RETRIES, // Non-retryable RLS denial
                     httpStatus = apiResult.httpStatus,
                     error = apiResult.message,
                     updatedAt = doneAt
@@ -379,11 +444,12 @@ class SupabaseRepositoryGateway(
                 OfflineSyncStatus.FAILED
             }
             is SupabaseApiResult.Failure -> {
-                val nextStatus = if (apiResult.retryable) OfflineSyncStatus.PENDING else OfflineSyncStatus.FAILED
+                val canRetryLater = apiResult.retryable && nextRetryCount < MAX_OUTBOX_RETRIES
+                val nextStatus = if (canRetryLater) OfflineSyncStatus.PENDING else OfflineSyncStatus.FAILED
                 pendingDao.updateOperationState(
                     id = op.id,
                     status = nextStatus.name,
-                    retryCount = op.retryCount + 1,
+                    retryCount = nextRetryCount,
                     httpStatus = apiResult.httpStatus,
                     error = apiResult.message,
                     updatedAt = doneAt
@@ -397,17 +463,30 @@ class SupabaseRepositoryGateway(
         return finalStatus
     }
 
-    private suspend fun refreshQueueCounters() {
+    private fun resolveKeyColumn(tableName: String): String = when (tableName) {
+        "service_catalog_items" -> "catalog_code"
+        "whatsapp_templates" -> "template_key"
+        "owner_expense_categories" -> "code"
+        else -> "legacy_id"
+    }
+
+    suspend fun refreshQueueCounters() {
         val pending = pendingDao.countByStatus(OfflineSyncStatus.PENDING.name)
+        val syncing = pendingDao.countByStatus(OfflineSyncStatus.SYNCING.name)
         val failed = pendingDao.countByStatus(OfflineSyncStatus.FAILED.name)
         val conflict = pendingDao.countByStatus(OfflineSyncStatus.CONFLICT.name)
         _status.update {
             it.copy(
                 pendingQueueCount = pending,
+                syncingQueueCount = syncing,
                 failedQueueCount = failed,
                 conflictQueueCount = conflict,
                 realtimeState = realtimeClient.connectionState.value
             )
         }
+    }
+
+    companion object {
+        const val MAX_OUTBOX_RETRIES = 5
     }
 }

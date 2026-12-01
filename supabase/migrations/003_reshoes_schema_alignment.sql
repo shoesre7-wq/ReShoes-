@@ -124,10 +124,19 @@ AS $$
 DECLARE
     v_catalog INT := 0;
     v_shoes INT := 0;
-    v_assignments INT := 0;
+    v_assignments_order_shoe INT := 0;
+    v_assignments_tech INT := 0;
+    v_order_payments INT := 0;
     v_order_photos INT := 0;
     v_inv_movements INT := 0;
 BEGIN
+    -- Enforce Owner-only execution when invoked through PostgREST/authenticated JWT;
+    -- allow direct service/SQL Editor maintenance where auth.uid() is NULL.
+    IF auth.uid() IS NOT NULL AND NOT public.is_owner() THEN
+        RAISE EXCEPTION 'Forbidden: only active workshop OWNER may run UUID foreign-key backfill'
+            USING ERRCODE = '42501';
+    END IF;
+
     UPDATE public.service_catalog_items sc
     SET linked_inventory_item_id = ii.id
     FROM public.inventory_items ii
@@ -148,19 +157,36 @@ BEGIN
 
     UPDATE public.work_assignments wa
     SET order_id = COALESCE(wa.order_id, o.id),
-        shoe_id = COALESCE(wa.shoe_id, s.id),
-        technician_id = COALESCE(wa.technician_id, t.id)
+        shoe_id = COALESCE(wa.shoe_id, s.id)
     FROM public.orders o
     JOIN public.shoes s
-      ON s.workshop_id = o.workshop_id AND s.order_legacy_id = o.legacy_id
-    LEFT JOIN public.technicians t
-      ON t.workshop_id = o.workshop_id AND t.legacy_id = wa.technician_legacy_id
+      ON s.workshop_id = o.workshop_id
+     AND s.order_legacy_id = o.legacy_id
     WHERE wa.workshop_id = p_workshop_id
       AND o.workshop_id = p_workshop_id
       AND wa.order_legacy_id = o.legacy_id
       AND wa.shoe_legacy_id = s.legacy_id
-      AND (wa.order_id IS NULL OR wa.shoe_id IS NULL OR (wa.technician_legacy_id IS NOT NULL AND wa.technician_id IS NULL));
-    GET DIAGNOSTICS v_assignments = ROW_COUNT;
+      AND (wa.order_id IS NULL OR wa.shoe_id IS NULL);
+    GET DIAGNOSTICS v_assignments_order_shoe = ROW_COUNT;
+
+    UPDATE public.work_assignments wa
+    SET technician_id = t.id
+    FROM public.technicians t
+    WHERE wa.workshop_id = p_workshop_id
+      AND t.workshop_id = p_workshop_id
+      AND wa.technician_id IS NULL
+      AND wa.technician_legacy_id IS NOT NULL
+      AND wa.technician_legacy_id = t.legacy_id;
+    GET DIAGNOSTICS v_assignments_tech = ROW_COUNT;
+
+    UPDATE public.order_payments opay
+    SET order_id = o.id
+    FROM public.orders o
+    WHERE opay.workshop_id = p_workshop_id
+      AND o.workshop_id = p_workshop_id
+      AND opay.order_id IS NULL
+      AND opay.order_legacy_id = o.legacy_id;
+    GET DIAGNOSTICS v_order_payments = ROW_COUNT;
 
     UPDATE public.order_photos op
     SET order_id = o.id
@@ -184,9 +210,15 @@ BEGIN
         'workshop_id', p_workshop_id,
         'catalog_linked', v_catalog,
         'shoes_linked', v_shoes,
-        'assignments_linked', v_assignments,
+        'assignments_linked', v_assignments_order_shoe + v_assignments_tech,
+        'order_payments_linked', v_order_payments,
         'order_photos_linked', v_order_photos,
         'inventory_movements_linked', v_inv_movements
     );
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.reshoes_backfill_uuid_foreign_keys(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.reshoes_backfill_uuid_foreign_keys(TEXT) FROM anon;
+GRANT EXECUTE ON FUNCTION public.reshoes_backfill_uuid_foreign_keys(TEXT) TO authenticated;
+
