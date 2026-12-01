@@ -134,38 +134,55 @@ class LocalFirstOperationalRepository(
         // Persist photos to app-private storage BEFORE Room transaction (zero cloud wait!)
         val uploadTasks = mutableListOf<OrderPhotoUploadTask>()
         val preparedPhotoEntities = mutableListOf<OrderPhotoEntity>()
-        val persistedPhotoPayloads = mutableListOf<Pair<OrderPhotoEntity, File>>()
 
         pendingPhotos.forEachIndexed { idx, pending ->
             val photoId = "oph_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val persisted = OrderPhotoStorage.persistToPrivateStorage(
+            val persistedPath = OrderPhotoStorage.persistToPrivateStorage(
                 context = context,
-                orderNumber = orderId.take(12),
+                orderId = orderId,
                 photoId = photoId,
-                sourceBytes = pending.jpegBytes
+                jpegBytes = pending.jpegBytes,
+                mimeType = pending.mimeType
             )
+            val driveCat = DrivePhotoCategory.fromOrderDocType(pending.docType, pending.caption)
+            val storagePath = "orders/$orderId/photos/$photoId.jpg"
+            val thumbPath = "orders/$orderId/thumbs/$photoId.jpg"
             val entity = OrderPhotoEntity(
                 id = photoId,
                 orderId = orderId,
                 shoeId = null,
-                filePath = persisted.filePath,
+                filePath = persistedPath,
                 thumbnailBase64 = pending.thumbnailBase64,
-                mimeType = "image/jpeg",
-                fileSizeBytes = persisted.fileSizeBytes,
-                docType = OrderPhotoDocType.INITIAL_CONDITION.name,
-                isPrimary = idx == 0,
-                caption = pending.caption?.trim()?.ifBlank { null },
+                mimeType = pending.mimeType,
+                fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(pending.jpegBytes.size.toLong()),
+                docType = pending.docType.name,
+                isPrimary = idx == 0 || pending.isPrimary,
+                caption = pending.caption.trim().ifBlank { null },
                 uploadedById = actor.id,
                 uploadedByName = actor.displayName,
                 createdAt = now + idx,
                 storageProvider = "GOOGLE_DRIVE",
-                driveCategory = DrivePhotoCategory.MASUK.name,
+                driveCategory = driveCat.name,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
                 uploadStatus = PhotoUploadStatus.PENDING.name,
                 uploadError = null,
                 retryCount = 0
             )
             preparedPhotoEntities += entity
-            persistedPhotoPayloads += entity to File(persisted.filePath)
+            uploadTasks += OrderPhotoUploadTask(
+                photoId = photoId,
+                orderId = orderId,
+                localFilePath = persistedPath,
+                localThumbPath = null,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
+                mimeType = pending.mimeType,
+                fileSizeBytes = entity.fileSizeBytes,
+                driveCategory = driveCat,
+                rootSection = DriveRootSection.TRANSAKSI,
+                caption = entity.caption
+            )
         }
 
         val queuedOpIds = mutableListOf<String>()
@@ -556,19 +573,6 @@ class LocalFirstOperationalRepository(
             }
         }
 
-        // Build non-blocking async photo upload tasks (preserves Google Drive & Firebase Storage flow)
-        persistedPhotoPayloads.forEach { (photo, file) ->
-            uploadTasks += OrderPhotoUploadTask(
-                photoId = photo.id,
-                orderId = orderId,
-                orderNumber = generatedOrderNumber,
-                localFile = file,
-                mimeType = photo.mimeType,
-                driveCategory = DrivePhotoCategory.MASUK,
-                rootSection = DriveRootSection.ORDERS
-            )
-        }
-
         val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
         LocalSaveResult(
             data = CreatedOrderResult(
@@ -854,28 +858,34 @@ class LocalFirstOperationalRepository(
 
         pendingPhotos.forEachIndexed { idx, pending ->
             val photoId = "oph_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val persisted = OrderPhotoStorage.persistToPrivateStorage(
+            val persistedPath = OrderPhotoStorage.persistToPrivateStorage(
                 context = context,
-                orderNumber = orderNumber,
+                orderId = orderId,
                 photoId = photoId,
-                sourceBytes = pending.jpegBytes
+                jpegBytes = pending.jpegBytes,
+                mimeType = pending.mimeType
             )
+            val driveCat = DrivePhotoCategory.fromOrderDocType(pending.docType, pending.caption)
+            val storagePath = "orders/$orderId/photos/$photoId.jpg"
+            val thumbPath = "orders/$orderId/thumbs/$photoId.jpg"
             val entity = OrderPhotoEntity(
                 id = photoId,
                 orderId = orderId,
                 shoeId = null,
-                filePath = persisted.filePath,
+                filePath = persistedPath,
                 thumbnailBase64 = pending.thumbnailBase64,
-                mimeType = "image/jpeg",
-                fileSizeBytes = persisted.fileSizeBytes,
-                docType = OrderPhotoDocType.INITIAL_CONDITION.name,
-                isPrimary = false,
-                caption = pending.caption?.trim()?.ifBlank { null },
+                mimeType = pending.mimeType,
+                fileSizeBytes = pending.fileSizeBytes.coerceAtLeast(pending.jpegBytes.size.toLong()),
+                docType = pending.docType.name,
+                isPrimary = pending.isPrimary,
+                caption = pending.caption.trim().ifBlank { null },
                 uploadedById = actor.id,
                 uploadedByName = actor.displayName,
                 createdAt = now + idx,
                 storageProvider = "GOOGLE_DRIVE",
-                driveCategory = DrivePhotoCategory.MASUK.name,
+                driveCategory = driveCat.name,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
                 uploadStatus = PhotoUploadStatus.PENDING.name,
                 uploadError = null,
                 retryCount = 0
@@ -884,11 +894,15 @@ class LocalFirstOperationalRepository(
             uploadTasks += OrderPhotoUploadTask(
                 photoId = photoId,
                 orderId = orderId,
-                orderNumber = orderNumber,
-                localFile = File(persisted.filePath),
-                mimeType = "image/jpeg",
-                driveCategory = DrivePhotoCategory.MASUK,
-                rootSection = DriveRootSection.ORDERS
+                localFilePath = persistedPath,
+                localThumbPath = null,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
+                mimeType = pending.mimeType,
+                fileSizeBytes = entity.fileSizeBytes,
+                driveCategory = driveCat,
+                rootSection = DriveRootSection.TRANSAKSI,
+                caption = entity.caption
             )
         }
 
@@ -932,19 +946,23 @@ class LocalFirstOperationalRepository(
 
         val assignment = dao.getAssignmentById(assignmentId)
             ?: throw IllegalStateException("Tugas tidak ditemukan.")
-        val persisted = OrderPhotoStorage.persistToPrivateStorage(
+        val persistedPath = OrderPhotoStorage.persistWorkPhotoToPrivateStorage(
             context = context,
-            orderNumber = assignment.orderNumber,
+            assignmentId = assignmentId,
             photoId = photoId,
-            sourceBytes = prepared.fullJpegBytes
+            imageBytes = prepared.imageBytes,
+            mimeType = prepared.mimeType
         )
         val driveCategory = when (photoType) {
-            PhotoType.BEFORE -> DrivePhotoCategory.MASUK
-            PhotoType.PROCESS -> DrivePhotoCategory.PROSES
-            PhotoType.AFTER -> DrivePhotoCategory.SELESAI
-            PhotoType.QC_EVIDENCE -> DrivePhotoCategory.QC
-            else -> DrivePhotoCategory.PROSES
+            PhotoType.BEFORE -> DrivePhotoCategory.FOTO_AWAL
+            PhotoType.PROCESS -> DrivePhotoCategory.FOTO_PROSES
+            PhotoType.AFTER -> DrivePhotoCategory.FOTO_HASIL
+            PhotoType.QC_EVIDENCE -> DrivePhotoCategory.FOTO_HASIL
+            else -> DrivePhotoCategory.FOTO_PROSES
         }
+        val storagePath = "work_photos/$assignmentId/$photoId.jpg"
+        val thumbPath = "work_photos/$assignmentId/thumbs/$photoId.jpg"
+        val thumbB64 = android.util.Base64.encodeToString(prepared.thumbnailBytes, android.util.Base64.NO_WRAP)
 
         db.withTransaction {
             val workPhoto = WorkPhotoEntity(
@@ -954,16 +972,18 @@ class LocalFirstOperationalRepository(
                 shoeId = assignment.shoeId,
                 shoeCode = assignment.shoeCode,
                 photoType = photoType.name,
-                imageBase64 = prepared.thumbnailBase64,
+                imageBase64 = thumbB64,
                 caption = caption?.trim()?.ifBlank { null },
                 uploadedById = actor.id,
                 uploadedByName = actor.displayName,
                 createdAt = now,
                 storageProvider = "GOOGLE_DRIVE",
                 driveCategory = driveCategory.name,
-                localFilePath = persisted.filePath,
-                mimeType = "image/jpeg",
-                fileSizeBytes = persisted.fileSizeBytes,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
+                localFilePath = persistedPath,
+                mimeType = prepared.mimeType,
+                fileSizeBytes = prepared.fileSizeBytes.coerceAtLeast(prepared.imageBytes.size.toLong()),
                 uploadStatus = PhotoUploadStatus.PENDING.name,
                 uploadError = null,
                 retryCount = 0
@@ -1002,14 +1022,16 @@ class LocalFirstOperationalRepository(
             uploadTask = WorkPhotoUploadTask(
                 photoId = photoId,
                 assignmentId = assignmentId,
-                orderId = assignment.orderId,
-                orderNumber = assignment.orderNumber,
-                shoeCode = assignment.shoeCode,
-                photoType = photoType.name,
-                localFile = File(persisted.filePath),
-                mimeType = "image/jpeg",
+                transactionId = assignment.orderId,
+                localFilePath = persistedPath,
+                localThumbPath = null,
+                storagePath = storagePath,
+                thumbnailPath = thumbPath,
+                mimeType = prepared.mimeType,
+                fileSizeBytes = workPhoto.fileSizeBytes,
                 driveCategory = driveCategory,
-                rootSection = DriveRootSection.ORDERS
+                rootSection = DriveRootSection.TRANSAKSI,
+                caption = workPhoto.caption
             )
         }
 
@@ -1392,14 +1414,14 @@ class LocalFirstOperationalRepository(
         val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(1L)
         LocalSaveResult(
             data = OrderDeletionResult(
-                orderNumber = orderNumber,
-                deletedShoesCount = deletedShoes,
-                deletedAssignmentsCount = deletedAsg,
-                deletedOrderPhotosCount = 0,
-                deletedWorkPhotosCount = 0,
-                deletedQcCount = 0,
-                deletedEarningsCount = 0,
-                deletedStorageFilesCount = 0
+                deletedOrders = 1,
+                deletedShoes = deletedShoes,
+                deletedAssignments = deletedAsg,
+                deletedOrderPhotos = 0,
+                deletedWorkPhotos = 0,
+                deletedQcInspections = 0,
+                deletedStageHistory = 0,
+                deletedWhatsAppLogs = 0
             ),
             localSaveDurationMs = elapsed,
             queuedOperationIds = queuedOpIds

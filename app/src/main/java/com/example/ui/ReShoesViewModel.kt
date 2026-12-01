@@ -83,6 +83,13 @@ import com.example.data.remote.WorkPhotoUploadTask
 import com.example.data.remote.WorkshopInvite
 import com.example.data.remote.WorkshopMember
 import com.example.data.remote.isSessionExpiredError
+import com.example.data.localfirst.CloudToLocalSyncEngine
+import com.example.data.localfirst.LocalFirstCatalogAndManagementRepository
+import com.example.data.localfirst.LocalFirstOperationalRepository
+import com.example.data.localfirst.LocalFirstSyncSummary
+import com.example.data.localfirst.LocalSaveResult
+import com.example.data.localfirst.OutboxSyncScheduler
+import com.example.data.localfirst.evaluateLocalSyncSummary
 import com.example.data.supabase.LocalDatabaseBackupSnapshot
 import com.example.data.supabase.SupabaseDataValidationReport
 import com.example.data.supabase.SupabaseGatewayStatus
@@ -196,7 +203,9 @@ data class ReShoesUiState(
     val payrollSummaryFetchState: PayrollSummaryFetchState = PayrollSummaryFetchState.Idle,
     val payrollSummaryLiveSnapshot: FirestorePayrollRawSnapshot? = null,
     // Supabase Cloud Migration & Offline Queue Gateway Status (safe standby until configured)
-    val supabaseGatewayStatus: SupabaseGatewayStatus = SupabaseGatewayStatus()
+    val supabaseGatewayStatus: SupabaseGatewayStatus = SupabaseGatewayStatus(),
+    // 6-State Local-First Transactional Outbox Summary
+    val localFirstSyncSummary: LocalFirstSyncSummary = LocalFirstSyncSummary()
 ) {
     val effectiveCatalogItems: List<MasterServiceItem>
         get() = CatalogInventoryResolver.mergeCatalogItems(cloudCatalogItems)
@@ -348,6 +357,9 @@ class ReShoesViewModel(
     private val monthlyBatchResetUtility = MonthlyOrderBatchResetUtility(cloudRepo, orderMaintenance)
     private val payrollSummaryRepo = FirestorePayrollSummaryRepository(cloudRepo)
     private val supabaseGateway = SupabaseRepositoryGateway(localDb = cloudRepo.localDb)
+    private val localOpsRepo = LocalFirstOperationalRepository(cloudRepo.localDb)
+    private val localCatalogMgmtRepo = LocalFirstCatalogAndManagementRepository(cloudRepo.localDb)
+    private val cloudToLocalSyncEngine = CloudToLocalSyncEngine(cloudRepo.localDb)
     private val aiFinancialAnalyst = OwnerAiFinancialAnalyst()
     private val imageStorageManager = FirebaseImageStorageManager(
         context = appContext,
@@ -369,6 +381,8 @@ class ReShoesViewModel(
     private var membershipJob: Job? = null
     private var ownerAccountJobs = mutableListOf<Job>()
     private var currentActiveRoute: String = "dashboard"
+    private var lastLocalSaveDurationMs: Long? = null
+    private var lastLocalSaveAtMillis: Long? = null
     private val idempotencyGuard = MutationIdempotencyGuard(cooldownWindowMs = 2_000L)
 
     private val _uiState = MutableStateFlow(ReShoesUiState())
@@ -386,12 +400,35 @@ class ReShoesViewModel(
             // Seed local reference metadata (OPEX categories, default fallback templates) without dummy transactions
             ownerFinanceRepo.ensureOwnerFinancialMasterInitialized()
             posOpsRepo.ensureDefaultsSeeded()
+            OutboxSyncScheduler.ensurePeriodicSync(appContext)
             startLocalRoomObservers()
             observeConnectivity()
             observeImageUploadQueue()
             observeOrderStatusSync()
             observeSupabaseGateway()
+            observeLocalFirstOutbox()
             startMembershipWatcher()
+        }
+    }
+
+    private fun observeLocalFirstOutbox() {
+        viewModelScope.launch {
+            supabaseGateway.observePendingOperations()
+                .catch { /* keep existing summary */ }
+                .collect { ops ->
+                    val state = _uiState.value
+                    val summary = evaluateLocalSyncSummary(
+                        operations = ops,
+                        isOnline = state.cloudSyncState.isOnline,
+                        isCloudConfigured = supabaseGateway.config.isConfigured,
+                        hasConfirmedCloudSync = state.supabaseGatewayStatus.lastSyncedAtMillis != null ||
+                            state.cloudSyncState.stage == SyncStage.SYNCED,
+                        lastLocalSaveDurationMs = lastLocalSaveDurationMs,
+                        lastLocalSaveAtMillis = lastLocalSaveAtMillis,
+                        lastCloudSyncAtMillis = state.supabaseGatewayStatus.lastSyncedAtMillis
+                    )
+                    _uiState.update { it.copy(localFirstSyncSummary = summary) }
+                }
         }
     }
 
@@ -404,6 +441,11 @@ class ReShoesViewModel(
         viewModelScope.launch {
             supabaseGateway.realtimeClient.connectionState.collect { rtState ->
                 supabaseGateway.updateRealtimeState(rtState)
+            }
+        }
+        viewModelScope.launch {
+            supabaseGateway.realtimeClient.events.collect { event ->
+                cloudToLocalSyncEngine.applyRealtimeEvent(event)
             }
         }
     }
@@ -485,6 +527,7 @@ class ReShoesViewModel(
                 if (online) {
                     val snap = _uiState.value
                     imageStorageManager.resumeWaitingSyncOnReconnect(snap.orderPhotos, snap.photos)
+                    OutboxSyncScheduler.enqueueImmediateSync(appContext)
                     supabaseGateway.flushPendingQueue(isOnline = true)
                 }
             }
@@ -795,6 +838,62 @@ class ReShoesViewModel(
         }
     }
 
+    /**
+     * Local-First write executor:
+     * 1. Commits atomically into Room v7 + `pending_sync_operations` outbox (target <= 300ms).
+     * 2. Immediately returns UI confirmation without waiting for network/cloud latency.
+     * 3. Schedules durable Android WorkManager sync (`OutboxSyncScheduler.enqueueImmediateSync`)
+     *    plus non-blocking background flush when online.
+     */
+    private fun <T> launchLocalFirstAction(
+        mutationKey: String,
+        successMsg: (LocalSaveResult<T>) -> String? = { null },
+        block: suspend () -> LocalSaveResult<T>
+    ) {
+        if (!idempotencyGuard.tryAcquire(mutationKey)) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    inFlightMutations = it.inFlightMutations + mutationKey
+                )
+            }
+            var succeeded = false
+            val outcome = try {
+                val res = block()
+                succeeded = true
+                Result.success(res)
+            } catch (err: Throwable) {
+                Result.failure(err)
+            } finally {
+                idempotencyGuard.release(mutationKey, succeeded = succeeded)
+                _uiState.update {
+                    val remaining = it.inFlightMutations - mutationKey
+                    it.copy(
+                        isBusy = remaining.isNotEmpty(),
+                        inFlightMutations = remaining
+                    )
+                }
+            }
+            outcome.onSuccess { saved ->
+                lastLocalSaveDurationMs = saved.localSaveDurationMs
+                lastLocalSaveAtMillis = System.currentTimeMillis()
+                successMsg(saved)?.let { _snackbar.tryEmit(it) }
+                // Trigger durable WorkManager + non-blocking background flush
+                OutboxSyncScheduler.enqueueImmediateSync(appContext)
+                if (_uiState.value.cloudSyncState.isOnline && supabaseGateway.config.isConfigured) {
+                    viewModelScope.launch {
+                        supabaseGateway.flushPendingQueue(isOnline = true)
+                    }
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gagal menyimpan perubahan di perangkat"
+                _uiState.update { it.copy(errorMessage = msg) }
+                _snackbar.tryEmit(msg)
+            }
+        }
+    }
+
     private fun requireActor(): PinAccount? {
         val acc = _uiState.value.loggedInAccount
         if (acc == null) {
@@ -866,7 +965,7 @@ class ReShoesViewModel(
         }
     }
 
-    // --- POS Orders & Photos (Decoupled Transaction Save -> Async Firebase Storage Upload) ---
+    // --- POS Orders & Photos (Local-First Instant Save -> Async Outbox + Photo Upload) ---
     fun createOrder(
         customerName: String,
         customerPhone: String,
@@ -879,38 +978,38 @@ class ReShoesViewModel(
         onSuccess: (String) -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "create_order",
-            successMsg = { res ->
-                val created = res as? CreatedOrderResult
-                val orderNum = created?.orderNumber.orEmpty()
+            successMsg = { saved ->
+                val created = saved.data
+                val orderNum = created.orderNumber
                 if (orderNum.isNotBlank()) {
                     _uiState.update { it.copy(recentlyCreatedOrderNumber = orderNum) }
                     onSuccess(orderNum)
                 }
-                val tasks = created?.uploadTasks.orEmpty()
-                val invSummary = created?.inventoryDeductionSummary?.takeIf { it.isNotBlank() }
+                val tasks = created.uploadTasks
+                val invSummary = created.inventoryDeductionSummary?.takeIf { it.isNotBlank() }
                 val baseMsg = if (tasks.isNotEmpty()) {
                     imageStorageManager.enqueueOrderPhotos(tasks)
-                    "Order POS $orderNum tersimpan! Mengunggah ${tasks.size} foto..."
+                    "Order $orderNum tersimpan di perangkat (${saved.localSaveDurationMs}ms) • Menunggu sinkronisasi (${tasks.size} foto)"
                 } else {
-                    "Order POS $orderNum tersimpan di database pusat!"
+                    "Order $orderNum tersimpan di perangkat (${saved.localSaveDurationMs}ms) • Menunggu sinkronisasi"
                 }
-                if (invSummary != null) "$baseMsg • Stok: $invSummary" else baseMsg
+                if (invSummary != null) "$baseMsg • $invSummary" else baseMsg
             }
         ) {
-            opsWrites.createOrderWithShoes(
-                actor = actor,
+            localOpsRepo.createOrderWithShoes(
+                context = appContext ?: this.appContext,
                 customerName = customerName,
                 customerPhone = customerPhone,
                 notes = notes,
                 deadlineMillis = deadlineMillis,
                 shoeInputs = shoeInputs,
-                activeTemplates = _uiState.value.serviceTemplates,
                 billing = billing,
-                appContext = appContext ?: this.appContext,
-                initialPhotos = initialPhotos,
-                effectiveCatalogItems = _uiState.value.effectiveCatalogItems
+                pendingPhotos = initialPhotos,
+                templates = _uiState.value.serviceTemplates,
+                catalogItems = _uiState.value.effectiveCatalogItems,
+                actor = actor
             )
         }
     }
@@ -920,8 +1019,7 @@ class ReShoesViewModel(
     }
 
     /**
-     * Updates an order's status with optimistic local Room caching and automatic rollback on failure,
-     * propagating real-time status changes across all 6 workshop accounts.
+     * Updates an order's status Local-First (instant Room commit + Outbox queue + WorkManager sync).
      */
     fun updateOrderStatus(
         orderId: String,
@@ -929,22 +1027,19 @@ class ReShoesViewModel(
         reason: String = "",
         onSuccess: () -> Unit = {}
     ) {
-        val member = _uiState.value.activeMember ?: run {
-            _snackbar.tryEmit("Sesi akun aktif diperlukan untuk mengubah status order.")
-            return
-        }
-        launchCloudAction(
+        val actor = requireActor() ?: return
+        launchLocalFirstAction(
             mutationKey = "order_status_${orderId}_${targetStatus.name}",
-            successMsg = {
+            successMsg = { saved ->
                 onSuccess()
-                "Status order diperbarui ke ${targetStatus.labelId} (tersinkron ke 6 akun)"
+                "Status ${saved.data.orderNumber} -> ${targetStatus.labelId} tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            orderStatusSyncRepo.updateOrderStatus(
-                actor = member,
+            localOpsRepo.updateOrderStatus(
                 orderId = orderId,
                 targetStatus = targetStatus,
-                reason = reason
+                actor = actor,
+                note = reason
             )
         }
     }
@@ -957,61 +1052,50 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val existingOrderPhotos = _uiState.value.orderPhotos.filter { it.orderId == order.id }
-        val hasPrimary = existingOrderPhotos.any { photo ->
-            (if (shoeId != null) photo.shoeId == shoeId else photo.shoeId == null) && photo.isPrimary
-        }
-        val existingCount = existingOrderPhotos.size
-        val existingTotalBytes = existingOrderPhotos.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "add_photos_${order.id}_${shoeId ?: "order"}",
-            successMsg = { raw ->
-                @Suppress("UNCHECKED_CAST")
-                val tasks = (raw as? List<OrderPhotoUploadTask>).orEmpty()
+            successMsg = { saved ->
+                val tasks = saved.data
                 if (tasks.isNotEmpty()) {
                     imageStorageManager.enqueueOrderPhotos(tasks)
                 }
                 onSuccess()
-                "Metadata ${tasks.size} foto tersimpan. Mengunggah ke penyimpanan foto terpusat..."
+                "${tasks.size} foto tersimpan di perangkat • Upload cloud berjalan di latar belakang"
             }
         ) {
-            opsWrites.addPhotosToOrder(
+            localOpsRepo.addPhotosToOrder(
                 context = context,
-                actor = actor,
                 orderId = order.id,
                 orderNumber = order.orderNumber,
-                shoeId = shoeId,
                 pendingPhotos = pendingPhotos,
-                existingHasPrimary = hasPrimary,
-                existingPhotoCount = existingCount,
-                existingTotalBytes = existingTotalBytes
+                actor = actor
             )
         }
     }
 
     fun savePrinterReceiptSettings(settings: PrinterReceiptSettings, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_printer_settings",
             successMsg = {
                 onSuccess()
-                "Pengaturan printer & kwitansi tersinkron untuk semua perangkat"
+                "Pengaturan printer & kwitansi tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            opsWrites.savePrinterReceiptSettings(actor, settings)
+            localCatalogMgmtRepo.savePrinterReceiptSettings(settings, actor)
         }
     }
 
     fun saveWhatsAppTemplate(template: WhatsAppTemplate, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_wa_${template.templateKey}",
             successMsg = {
                 onSuccess()
-                "Template WhatsApp '${template.title}' tersinkron"
+                "Template WhatsApp '${template.title}' tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            opsWrites.saveWhatsAppTemplate(actor, template)
+            localCatalogMgmtRepo.saveWhatsAppTemplate(template, actor)
         }
     }
 
@@ -1032,21 +1116,25 @@ class ReShoesViewModel(
     ) {
         val actor = requireActor() ?: return
         viewModelScope.launch {
-            opsWrites.recordWhatsAppLog(
-                actor = actor,
-                eventKey = eventKey,
-                orderId = orderId,
-                orderNumber = orderNumber,
-                shoeId = shoeId,
-                stageCode = stageCode,
-                templateKey = templateKey,
-                recipientPhone = recipientPhone,
-                messageBody = messageBody,
-                attachmentPath = attachmentPath,
-                status = status,
-                isResend = isResend,
-                errorMessage = errorMessage
-            )
+            runCatching {
+                localCatalogMgmtRepo.recordWhatsAppLog(
+                    eventKey = eventKey,
+                    orderId = orderId,
+                    orderNumber = orderNumber,
+                    shoeId = shoeId,
+                    stageCode = stageCode,
+                    templateKey = templateKey,
+                    recipientPhone = recipientPhone,
+                    messageBody = messageBody,
+                    attachmentPath = attachmentPath,
+                    status = status,
+                    isResend = isResend,
+                    errorMessage = errorMessage,
+                    actor = actor
+                )
+            }.onSuccess {
+                OutboxSyncScheduler.enqueueImmediateSync(appContext)
+            }
             if (!toastMessage.isNullOrBlank()) {
                 _snackbar.tryEmit(toastMessage)
             }
@@ -1060,14 +1148,19 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "pos_pay_${order.id}",
             successMsg = {
                 onSuccess()
-                "Pembayaran ${Formatters.formatRupiah(additionalAmountRp)} untuk ${order.orderNumber} tercatat"
+                "Pembayaran ${Formatters.formatRupiah(additionalAmountRp)} untuk ${order.orderNumber} tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            opsWrites.recordOrderPosPayment(actor, order, additionalAmountRp, paymentMethod)
+            localOpsRepo.recordOrderPosPayment(
+                orderId = order.id,
+                additionalPaymentRp = additionalAmountRp,
+                paymentMethod = paymentMethod,
+                actor = actor
+            )
         }
     }
 
@@ -1078,44 +1171,46 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "shoe_fin_${shoe.id}",
             successMsg = {
                 onSuccess()
-                "Harga & biaya bahan ${shoe.shoeCode} diperbarui"
+                "Harga & biaya bahan ${shoe.shoeCode} tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            opsWrites.updateShoeFinancials(actor, shoe, posPriceRp, directMaterialCostRp)
+            localOpsRepo.updateShoeFinancials(
+                shoeId = shoe.id,
+                posPriceRp = posPriceRp,
+                directMaterialCostRp = directMaterialCostRp,
+                actor = actor
+            )
         }
     }
 
-    // --- Task Claim, Progress & QC ---
+    // --- Task Claim, Progress & QC (Local-First) ---
     fun claimAssignment(assignment: WorkAssignment, technician: Technician) {
         val actor = requireActor() ?: return
-        val state = _uiState.value
-        val activeForTech = state.activeAssignments.count {
-            it.technicianId == technician.id && it.status in listOf(
-                AssignmentStatus.CLAIMED.name,
-                AssignmentStatus.IN_PROGRESS.name,
-                AssignmentStatus.REWORK.name
-            )
-        }
-        val globalCap = state.settings?.maxActiveTasksPerTech ?: 3L
-        launchCloudAction(
+        val globalCap = _uiState.value.settings?.maxActiveTasksPerTech ?: 3L
+        launchLocalFirstAction(
             mutationKey = "claim_${assignment.id}",
-            successMsg = { "${assignment.shoeCode} (${assignment.stageName}) diambil oleh ${technician.name}" }
+            successMsg = { "${assignment.shoeCode} (${assignment.stageName}) diambil oleh ${technician.name} • Menunggu sinkronisasi" }
         ) {
-            opsWrites.claimAssignment(actor, assignment, technician, activeForTech, globalCap)
+            localOpsRepo.claimAssignment(
+                assignmentId = assignment.id,
+                technician = technician,
+                actor = actor,
+                maxActiveTasks = globalCap
+            )
         }
     }
 
     fun startAssignment(assignment: WorkAssignment) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "start_${assignment.id}",
-            successMsg = { "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai" }
+            successMsg = { "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai (tersimpan di perangkat)" }
         ) {
-            opsWrites.startAssignment(actor, assignment)
+            localOpsRepo.startAssignment(assignmentId = assignment.id, actor = actor)
         }
     }
 
@@ -1126,41 +1221,52 @@ class ReShoesViewModel(
         caption: String
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "photo_${assignment.id}_${photoType.name}",
-            successMsg = { raw ->
-                val task = raw as? WorkPhotoUploadTask
-                if (task != null) {
-                    imageStorageManager.enqueueWorkPhoto(task)
-                }
-                "${photoType.labelId} dicatat. Mengunggah gambar ke server..."
+            successMsg = { saved ->
+                imageStorageManager.enqueueWorkPhoto(saved.data)
+                "${photoType.labelId} tersimpan di perangkat • Upload cloud berjalan di latar belakang"
             }
         ) {
-            opsWrites.uploadWorkPhoto(appContext, actor, assignment, photoType, preparedPhoto, caption)
+            localOpsRepo.saveLocalWorkPhoto(
+                context = appContext,
+                assignmentId = assignment.id,
+                photoType = photoType,
+                prepared = preparedPhoto,
+                caption = caption,
+                actor = actor
+            )
         }
     }
 
     fun submitToQc(assignment: WorkAssignment, workNotes: String, onSuccess: () -> Unit = {}) {
         val actor = requireActor() ?: return
-        val photos = _uiState.value.photos.filter { it.assignmentId == assignment.id }
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "submit_qc_${assignment.id}",
             successMsg = {
                 onSuccess()
-                "${assignment.shoeCode} (${assignment.stageName}) dikirim ke Quality Control"
+                "${assignment.shoeCode} (${assignment.stageName}) dikirim ke Quality Control • Menunggu sinkronisasi"
             }
         ) {
-            opsWrites.submitAssignmentToQc(actor, assignment, workNotes, photos)
+            localOpsRepo.submitAssignmentToQc(
+                assignmentId = assignment.id,
+                workNotes = workNotes,
+                actor = actor
+            )
         }
     }
 
     fun reassignAssignment(assignment: WorkAssignment, newTech: Technician, reason: String) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "reassign_${assignment.id}",
-            successMsg = { "Tugas dipindahkan ke ${newTech.name}" }
+            successMsg = { "Tugas dipindahkan ke ${newTech.name} • Menunggu sinkronisasi" }
         ) {
-            opsWrites.reassignAssignment(actor, assignment, newTech, reason)
+            localOpsRepo.reassignAssignment(
+                assignmentId = assignment.id,
+                newTechnician = newTech,
+                actor = actor
+            )
         }
     }
 
@@ -1175,48 +1281,41 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val state = _uiState.value
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "qc_${assignment.id}",
-            successMsg = { raw ->
-                val uploadTask = raw as? WorkPhotoUploadTask
-                if (uploadTask != null) {
+            successMsg = { saved ->
+                saved.data?.let { uploadTask ->
                     imageStorageManager.enqueueWorkPhoto(uploadTask)
                 }
                 onSuccess()
-                if (approved) "QC Disetujui! Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} dicatat."
-                else "QC Ditolak. Status berubah menjadi Rework."
+                if (approved) "QC Disetujui! Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} tersimpan lokal • Menunggu sinkronisasi"
+                else "QC Ditolak (Rework) tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            var photoId: String? = null
             var pendingTask: WorkPhotoUploadTask? = null
             if (evidencePhoto != null) {
-                val uploadRes = opsWrites.uploadWorkPhoto(
+                val photoSaved = localOpsRepo.saveLocalWorkPhoto(
                     context = appContext,
-                    actor = actor,
-                    assignment = assignment,
+                    assignmentId = assignment.id,
                     photoType = PhotoType.QC_EVIDENCE,
-                    preparedPhoto = evidencePhoto,
-                    caption = if (approved) "Bukti QC Disetujui" else "Bukti QC Rework"
+                    prepared = evidencePhoto,
+                    caption = if (approved) "Bukti QC Disetujui" else "Bukti QC Rework",
+                    actor = actor
                 )
-                if (uploadRes.isSuccess) {
-                    pendingTask = uploadRes.getOrNull()
-                    photoId = pendingTask?.photoId
-                }
+                pendingTask = photoSaved.data
             }
-            opsWrites.processQcInspection(
-                actor = actor,
-                assignment = assignment,
-                inspectorId = inspectorId,
-                inspectorName = inspectorName,
+            val qcSaved = localOpsRepo.processQcInspection(
+                assignmentId = assignment.id,
                 approved = approved,
                 notes = notes,
                 rejectionReason = rejectionReason,
-                evidencePhotoId = photoId,
-                siblingAssignmentsForShoe = state.assignments.filter { it.shoeId == assignment.shoeId },
-                currentShoe = state.shoes.firstOrNull { it.id == assignment.shoeId },
-                siblingShoesInOrder = state.shoes.filter { it.orderId == assignment.orderId }
-            ).map { pendingTask }
+                actor = actor
+            )
+            LocalSaveResult(
+                data = pendingTask,
+                localSaveDurationMs = qcSaved.localSaveDurationMs,
+                queuedOperationIds = qcSaved.queuedOperationIds
+            )
         }
     }
 
@@ -1229,14 +1328,21 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "tpl_${template.id}",
             successMsg = {
                 onSuccess()
-                "Template $name disimpan sebagai versi v${template.version + 1}"
+                "Template $name (v${template.version + 1}) tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveServiceTemplateVersion(actor, template, name, description, stages)
+            localCatalogMgmtRepo.saveServiceTemplateVersion(
+                existing = template,
+                code = template.code,
+                name = name,
+                description = description,
+                stages = stages,
+                actor = actor
+            )
         }
     }
 
@@ -1248,23 +1354,21 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val newTemplate = ServiceTemplate(
-            id = "tpl_custom_${System.currentTimeMillis()}",
-            code = baseServiceCode.name,
-            name = name.trim().take(80),
-            description = description.trim().take(300).ifBlank { null },
-            version = 0L,
-            active = true,
-            stageConfigs = stages
-        )
-        launchCloudAction(
-            mutationKey = "tpl_create_${newTemplate.id}",
+        launchLocalFirstAction(
+            mutationKey = "tpl_create_${name.trim().lowercase()}",
             successMsg = {
                 onSuccess()
-                "Layanan baru '$name' berhasil ditambahkan ke Master Layanan"
+                "Layanan baru '$name' tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveServiceTemplateVersion(actor, newTemplate, name, description, stages)
+            localCatalogMgmtRepo.saveServiceTemplateVersion(
+                existing = null,
+                code = baseServiceCode.name,
+                name = name.trim().take(80),
+                description = description.trim().take(300).ifBlank { null },
+                stages = stages,
+                actor = actor
+            )
         }
     }
 
@@ -1279,24 +1383,34 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_tech_${existingId ?: "new"}",
             successMsg = {
                 onSuccess()
-                if (existingId == null) "Profil teknisi $name ditambahkan" else "Profil $name diperbarui"
+                if (existingId == null) "Profil teknisi $name tersimpan di perangkat • Menunggu sinkronisasi"
+                else "Profil $name diperbarui di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveTechnician(actor, existingId, name, phone, roleTitle, skills, maxActiveTasks, active)
+            localCatalogMgmtRepo.saveTechnician(
+                existingId = existingId,
+                name = name,
+                phone = phone,
+                roleTitle = roleTitle.labelId,
+                skills = skills,
+                active = active,
+                maxActiveTasks = maxActiveTasks,
+                actor = actor
+            )
         }
     }
 
     fun updateSettings(shopName: String, maxActiveTasks: Long, cycleMonths: Long) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_settings",
-            successMsg = { "Pengaturan workshop tersinkron ke semua perangkat" }
+            successMsg = { "Pengaturan workshop tersimpan di perangkat • Menunggu sinkronisasi" }
         ) {
-            mgmtWrites.updateSystemSettings(actor, shopName, maxActiveTasks, cycleMonths)
+            localCatalogMgmtRepo.updateSystemSettings(shopName, maxActiveTasks, cycleMonths, actor)
         }
     }
 
@@ -1307,15 +1421,15 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_drive_storage_config",
             successMsg = {
                 imageStorageManager.updateStorageConfiguration(provider, driveWebAppUrl)
                 onSuccess()
-                "Konfigurasi ${provider.labelId} tersimpan & tersinkron ke 6 akun workshop"
+                "Konfigurasi ${provider.labelId} tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.updateDriveStorageSettings(actor, provider, driveWebAppUrl, driveRootFolderId)
+            localCatalogMgmtRepo.updateDriveStorageSettings(provider, driveWebAppUrl, driveRootFolderId, actor)
         }
     }
 
@@ -1506,27 +1620,15 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        val s = _uiState.value
-        var deletionResult: OrderDeletionResult? = null
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "delete_order_${order.id}",
-            successMsg = {
+            successMsg = { saved ->
                 onSuccess()
-                val totalDocs = deletionResult?.totalDocumentsDeleted ?: 1
-                "Order ${order.orderNumber} berhasil dihapus ($totalDocs dokumen database dibersihkan)."
+                val totalDocs = saved.data.totalDocumentsDeleted
+                "Order ${order.orderNumber} dihapus lokal ($totalDocs item) • Menunggu sinkronisasi"
             }
         ) {
-            orderMaintenance.deleteSingleOrder(
-                actor = actor,
-                order = order,
-                cachedShoes = s.shoes,
-                cachedAssignments = s.assignments,
-                cachedOrderPhotos = s.orderPhotos,
-                cachedWorkPhotos = s.photos,
-                cachedQcInspections = s.qcInspections,
-                cachedStageHistory = s.stageProgressHistory,
-                cachedWhatsAppLogs = s.whatsAppMessageLogs
-            ).onSuccess { deletionResult = it }
+            localOpsRepo.deleteOrderLocally(orderId = order.id, actor = actor)
         }
     }
 
@@ -1641,18 +1743,18 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_opex_${existingId ?: "new"}",
             successMsg = {
                 onSuccess()
-                if (existingId == null) "Pengeluaran OPEX berhasil dicatat di cloud" else "Pengeluaran OPEX diperbarui"
+                if (existingId == null) "Pengeluaran OPEX tersimpan di perangkat • Menunggu sinkronisasi"
+                else "Pengeluaran OPEX diperbarui di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveOperatingExpense(
-                actor = actor,
-                existingId = existingId,
+            localCatalogMgmtRepo.saveOperatingExpense(
+                expenseId = existingId,
                 expenseDateMillis = expenseDateMillis,
-                categoryCode = categoryCode,
+                category = categoryCode,
                 title = title,
                 description = description,
                 amountRp = amountRp,
@@ -1660,28 +1762,29 @@ class ReShoesViewModel(
                 vendorName = vendorName,
                 paymentAccount = paymentAccount,
                 receiptImageBase64 = receiptImageBase64,
-                status = status
+                status = status,
+                actor = actor
             )
         }
     }
 
     fun updateOperatingExpenseStatus(expenseId: String, targetStatus: OpexStatus) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "opex_status_$expenseId",
-            successMsg = { "Status OPEX diubah ke ${targetStatus.labelId}" }
+            successMsg = { "Status OPEX diubah ke ${targetStatus.labelId} • Menunggu sinkronisasi" }
         ) {
-            mgmtWrites.updateOperatingExpenseStatus(actor, expenseId, targetStatus)
+            localCatalogMgmtRepo.updateOperatingExpenseStatus(expenseId, targetStatus, actor)
         }
     }
 
     fun deleteOperatingExpense(expenseId: String) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "opex_del_$expenseId",
-            successMsg = { "Pengeluaran OPEX dihapus" }
+            successMsg = { "Pengeluaran OPEX dihapus lokal • Menunggu sinkronisasi" }
         ) {
-            mgmtWrites.deleteOperatingExpense(actor, expenseId)
+            localCatalogMgmtRepo.deleteOperatingExpense(expenseId, actor)
         }
     }
 
@@ -1693,19 +1796,22 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        val currentTarget = _uiState.value.ownerFinancialTarget
+        launchLocalFirstAction(
             mutationKey = "save_fin_target",
             successMsg = {
                 onSuccess()
-                "Target keuangan Owner berhasil disimpan"
+                "Target keuangan Owner tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveFinancialTarget(
-                actor = actor,
-                targetMonthlyRevenueRp = targetMonthlyRevenueRp,
-                targetContributionMarginPct = targetContributionMarginPct,
-                targetOperatingProfitMarginPct = targetOperatingProfitMarginPct,
-                maxOpexRatioPct = maxOpexRatioPct
+            localCatalogMgmtRepo.saveFinancialTarget(
+                target = currentTarget.copy(
+                    targetMonthlyRevenueRp = targetMonthlyRevenueRp,
+                    targetContributionMarginPct = targetContributionMarginPct,
+                    targetOperatingProfitMarginPct = targetOperatingProfitMarginPct,
+                    maxOpexRatioPct = maxOpexRatioPct
+                ),
+                actor = actor
             )
         }
     }
@@ -1719,24 +1825,24 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_other_fin",
             successMsg = {
                 onSuccess()
-                "${entryType.labelId} berhasil dicatat"
+                "${entryType.labelId} tersimpan di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            mgmtWrites.saveOtherFinancialEntry(actor, entryDateMillis, entryType, title, notes, amountRp)
+            localCatalogMgmtRepo.saveOtherFinancialEntry(entryDateMillis, entryType, title, notes, amountRp, actor)
         }
     }
 
     fun deleteOtherFinancialEntry(entryId: String) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "del_other_fin_$entryId",
-            successMsg = { "Pos non-operasional dihapus" }
+            successMsg = { "Pos non-operasional dihapus lokal • Menunggu sinkronisasi" }
         ) {
-            mgmtWrites.deleteOtherFinancialEntry(actor, entryId)
+            localCatalogMgmtRepo.deleteOtherFinancialEntry(entryId, actor)
         }
     }
 
@@ -1764,11 +1870,11 @@ class ReShoesViewModel(
             totalOrdersCount = c.newOrdersCount,
             totalPairsCount = c.completedPairsCount
         )
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "lock_snapshot",
-            successMsg = { "Snapshot Laba Rugi ${analytics.window.label} berhasil dikunci permanen di cloud" }
+            successMsg = { "Snapshot Laba Rugi ${analytics.window.label} tersimpan di perangkat • Menunggu sinkronisasi" }
         ) {
-            mgmtWrites.lockPeriodSnapshot(actor, snapshot)
+            localCatalogMgmtRepo.lockPeriodSnapshot(snapshot, actor)
         }
     }
 
@@ -1787,25 +1893,24 @@ class ReShoesViewModel(
         }
     }
 
-    // --- Master Service Catalog & Material Cost CRUD ---
+    // --- Master Service Catalog & Material Cost CRUD (Local-First) ---
     fun saveCatalogItem(
         item: MasterServiceItem,
         isNew: Boolean,
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        var savedItem: MasterServiceItem? = null
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_catalog_${item.catalogCode.ifBlank { "new" }}",
-            successMsg = {
+            successMsg = { saved ->
                 onSuccess()
-                val label = savedItem?.displayName ?: item.displayName
-                val matCost = Formatters.formatRupiah(savedItem?.defaultDirectMaterialCostRp ?: item.defaultDirectMaterialCostRp)
-                if (isNew) "Layanan '$label' ditambahkan (Biaya bahan $matCost)"
-                else "Katalog '$label' diperbarui (Biaya bahan $matCost)"
+                val label = saved.data.displayName
+                val matCost = Formatters.formatRupiah(saved.data.defaultDirectMaterialCostRp)
+                if (isNew) "Layanan '$label' tersimpan di perangkat (Biaya bahan $matCost) • Menunggu sinkronisasi"
+                else "Katalog '$label' diperbarui di perangkat (Biaya bahan $matCost) • Menunggu sinkronisasi"
             }
         ) {
-            catalogInvWrites.saveCatalogItem(actor, item, isNew).onSuccess { savedItem = it }
+            localCatalogMgmtRepo.saveCatalogItem(item = item, actor = actor)
         }
     }
 
@@ -1814,35 +1919,34 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "del_catalog_${item.catalogCode}",
             successMsg = {
                 onSuccess()
-                "Layanan '${item.displayName}' dihapus dari katalog"
+                "Layanan '${item.displayName}' dihapus lokal • Menunggu sinkronisasi"
             }
         ) {
-            catalogInvWrites.deleteCatalogItem(actor, item.catalogCode, item.displayName)
+            localCatalogMgmtRepo.deleteCatalogItem(catalogCode = item.catalogCode, actor = actor)
         }
     }
 
-    // --- Workshop Inventory & Reorder Management ---
+    // --- Workshop Inventory & Reorder Management (Local-First) ---
     fun saveInventoryItem(
         item: InventoryItem,
         isNew: Boolean,
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        var savedItem: InventoryItem? = null
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "save_inv_${item.id.ifBlank { "new" }}",
-            successMsg = {
+            successMsg = { saved ->
                 onSuccess()
-                val label = savedItem?.name ?: item.name
-                if (isNew) "Barang inventory '$label' ditambahkan"
-                else "Pengaturan stok '$label' diperbarui"
+                val label = saved.data.name
+                if (isNew) "Barang inventory '$label' tersimpan di perangkat • Menunggu sinkronisasi"
+                else "Pengaturan stok '$label' diperbarui di perangkat • Menunggu sinkronisasi"
             }
         ) {
-            catalogInvWrites.saveInventoryItem(actor, item, isNew).onSuccess { savedItem = it }
+            localCatalogMgmtRepo.saveInventoryItem(item = item, actor = actor)
         }
     }
 
@@ -1856,12 +1960,11 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        var updatedStock: Long? = null
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "inv_move_${item.id}_${movementType.name}",
-            successMsg = {
+            successMsg = { saved ->
                 onSuccess()
-                val stockNow = updatedStock ?: item.currentStock
+                val stockNow = saved.data.currentStock
                 val verb = when (movementType) {
                     InventoryMovementType.STOCK_IN -> "Stok masuk +$quantity"
                     InventoryMovementType.REORDER_RESTOCK -> "Reorder restock +$quantity"
@@ -1869,18 +1972,17 @@ class ReShoesViewModel(
                     InventoryMovementType.STOCK_OUT_ORDER -> "Pengurangan order -$quantity"
                     InventoryMovementType.ADJUSTMENT -> "Penyesuaian stok"
                 }
-                "$verb untuk ${item.name} • Sisa: $stockNow ${item.unit}"
+                "$verb untuk ${item.name} • Sisa: $stockNow ${item.unit} (tersimpan lokal)"
             }
         ) {
-            catalogInvWrites.recordStockMovement(
-                actor = actor,
-                item = item,
+            localCatalogMgmtRepo.recordStockMovement(
+                item = item.copy(supplierName = supplierName ?: item.supplierName),
                 movementType = movementType,
                 quantity = quantity,
                 unitCostRp = unitCostRp,
-                supplierName = supplierName,
-                notes = notes
-            ).onSuccess { updatedStock = it.stockAfter }
+                notes = notes,
+                actor = actor
+            )
         }
     }
 
@@ -1889,14 +1991,72 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchCloudAction(
+        launchLocalFirstAction(
             mutationKey = "del_inv_${item.id}",
             successMsg = {
                 onSuccess()
-                "Item inventory '${item.name}' dihapus"
+                "Item inventory '${item.name}' dihapus lokal • Menunggu sinkronisasi"
             }
         ) {
-            catalogInvWrites.deleteInventoryItem(actor, item)
+            localCatalogMgmtRepo.deleteInventoryItem(itemId = item.id, actor = actor)
+        }
+    }
+
+    // --- Local-First Outbox Sync, Retry & Conflict Resolution Controls ---
+
+    fun triggerOutboxSyncNow() {
+        val isOnline = _uiState.value.cloudSyncState.isOnline
+        if (!isOnline) {
+            _snackbar.tryEmit("Perangkat sedang offline. Antrean akan dikirim otomatis saat koneksi kembali.")
+            return
+        }
+        OutboxSyncScheduler.enqueueImmediateSync(appContext)
+        viewModelScope.launch {
+            val res = supabaseGateway.flushPendingQueue(isOnline = true)
+            val msg = when {
+                res.skippedUnconfigured -> "Konfigurasi Supabase belum aktif; data tetap aman di perangkat."
+                res.conflictCount > 0 -> "Sinkronisasi selesai dengan ${res.conflictCount} konflik data yang perlu dikonfirmasi."
+                res.failedCount > 0 -> "Sebagian gagal dikirim (${res.failedCount}). Data lokal aman, silakan coba ulang."
+                res.syncedCount > 0 -> "${res.syncedCount} antrean lokal berhasil tersinkronisasi ke cloud."
+                else -> "Semua data lokal sudah tersinkron."
+            }
+            _snackbar.tryEmit(msg)
+        }
+    }
+
+    fun retryFailedOutboxOperations() {
+        val isOnline = _uiState.value.cloudSyncState.isOnline
+        viewModelScope.launch {
+            val res = supabaseGateway.retryFailedOperations(isOnline = isOnline)
+            OutboxSyncScheduler.enqueueImmediateSync(appContext)
+            _snackbar.tryEmit(
+                if (isOnline) "Coba ulang antrean: ${res.syncedCount} berhasil, ${res.failedCount} gagal."
+                else "Antrean gagal dikembalikan ke status menunggu koneksi."
+            )
+        }
+    }
+
+    fun resolveOutboxConflictKeepLocal(operationId: String) {
+        val isOnline = _uiState.value.cloudSyncState.isOnline
+        viewModelScope.launch {
+            val status = supabaseGateway.resolveConflictKeepLocal(operationId, isOnline = isOnline)
+            OutboxSyncScheduler.enqueueImmediateSync(appContext)
+            _snackbar.tryEmit("Konflik diselesaikan dengan mempertahankan versi lokal (${status.name}).")
+        }
+    }
+
+    fun resolveOutboxConflictAcceptServer(operationId: String) {
+        val role = _uiState.value.activeMember?.role ?: AppRole.TECHNICIAN.name
+        viewModelScope.launch {
+            val ok = cloudToLocalSyncEngine.acceptServerVersionForConflict(
+                operationId = operationId,
+                gateway = supabaseGateway,
+                userRole = role
+            )
+            _snackbar.tryEmit(
+                if (ok) "Konflik diselesaikan: data lokal diperbarui dengan versi server."
+                else "Gagal mengambil versi server. Periksa koneksi internet lalu coba lagi."
+            )
         }
     }
 

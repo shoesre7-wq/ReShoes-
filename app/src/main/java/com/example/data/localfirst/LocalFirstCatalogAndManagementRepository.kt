@@ -2,6 +2,7 @@ package com.example.data.localfirst
 
 import androidx.room.withTransaction
 import com.example.data.AppRole
+import com.example.data.FinancialPeriodSnapshot
 import com.example.data.ImageStorageProvider
 import com.example.data.InventoryItem
 import com.example.data.InventoryMovementType
@@ -31,7 +32,6 @@ import com.example.data.local.SystemSettingsEntity
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.WhatsAppMessageLogEntity
 import com.example.data.local.WhatsAppTemplateEntity
-import com.example.domain.OwnerFinancialAnalytics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -245,7 +245,7 @@ class LocalFirstCatalogAndManagementRepository(
                 )
             val delta = when (movementType) {
                 InventoryMovementType.STOCK_IN,
-                InventoryMovementType.REORDER_RECEIVED -> quantity
+                InventoryMovementType.REORDER_RESTOCK -> quantity
                 InventoryMovementType.STOCK_OUT_MANUAL,
                 InventoryMovementType.STOCK_OUT_ORDER -> -quantity
                 InventoryMovementType.ADJUSTMENT -> quantity - existing.currentStock
@@ -563,7 +563,7 @@ class LocalFirstCatalogAndManagementRepository(
     }
 
     suspend fun lockPeriodSnapshot(
-        analytics: OwnerFinancialAnalytics,
+        snapshot: FinancialPeriodSnapshot,
         actor: PinAccount
     ): LocalSaveResult<FinancialPeriodSnapshotEntity> = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
@@ -574,21 +574,21 @@ class LocalFirstCatalogAndManagementRepository(
         val ops = mutableListOf<String>()
         val entity = FinancialPeriodSnapshotEntity(
             id = "snap_${UUID.randomUUID().toString().replace("-", "").take(14)}",
-            periodLabel = analytics.periodLabel,
-            periodStartMillis = analytics.startMillis,
-            periodEndMillis = analytics.endMillis,
-            recognizedRevenueRp = analytics.recognizedRevenueRp,
-            directMaterialCostRp = analytics.directMaterialCostRp,
-            approvedTechnicianWagesRp = analytics.approvedTechnicianWagesRp,
-            contributionProfitRp = analytics.contributionProfitRp,
-            totalOpexRp = analytics.totalOpexRp,
-            operatingProfitRp = analytics.operatingProfitRp,
-            otherIncomeRp = analytics.otherIncomeRp,
-            otherExpenseRp = analytics.otherExpenseRp,
-            taxExpenseRp = analytics.taxExpenseRp,
-            netProfitRp = analytics.netProfitRp,
-            totalOrdersCount = analytics.totalOrdersCount,
-            totalPairsCount = analytics.totalPairsCount,
+            periodLabel = snapshot.periodLabel,
+            periodStartMillis = snapshot.periodStartMillis,
+            periodEndMillis = snapshot.periodEndMillis,
+            recognizedRevenueRp = snapshot.recognizedRevenueRp,
+            directMaterialCostRp = snapshot.directMaterialCostRp,
+            approvedTechnicianWagesRp = snapshot.approvedTechnicianWagesRp,
+            contributionProfitRp = snapshot.contributionProfitRp,
+            totalOpexRp = snapshot.totalOpexRp,
+            operatingProfitRp = snapshot.operatingProfitRp,
+            otherIncomeRp = snapshot.otherIncomeRp,
+            otherExpenseRp = snapshot.otherExpenseRp,
+            taxExpenseRp = snapshot.taxExpenseRp,
+            netProfitRp = snapshot.netProfitRp,
+            totalOrdersCount = snapshot.totalOrdersCount,
+            totalPairsCount = snapshot.totalPairsCount,
             lockedById = actor.id,
             lockedByName = actor.displayName,
             lockedAtMillis = now
