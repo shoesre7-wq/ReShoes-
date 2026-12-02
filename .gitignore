@@ -18,4 +18,5 @@ local.properties
 debug.keystore
 app/google-services.json
 *-debug.log
-
+/dist
+/data

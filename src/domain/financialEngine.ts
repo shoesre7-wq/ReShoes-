@@ -641,18 +641,19 @@ export function computeDailyOperationReport(
     ? [...activeDays].sort((a, b) => a.recognizedRevenueRp - b.recognizedRevenueRp)[0]
     : null;
 
-  let dailyNarrative = '';
-  if (activeDays.length === 0) {
-    dailyNarrative = `Belum ada order baru maupun pendapatan diakui pada rentang ${window.label}. Catat order POS baru dan selesaikan tahap QC agar performa harian terbentuk otomatis.`;
-  } else {
-    const peakInfo = peakDay
-      ? `Hari puncak terjadi pada ${peakDay.dayNameId}, ${peakDay.dateLabel} dengan pendapatan diakui ${formatRupiah(peakDay.recognizedRevenueRp)} (${peakDay.newOrdersCount} order baru, ${peakDay.newPairsCount} pasang).`
-      : '';
-    const lowInfo = lowestActiveDay && lowestActiveDay.dateLabel !== peakDay?.dateLabel
-      ? ` Hari aktif terendah pada ${lowestActiveDay.dayNameId}, ${lowestActiveDay.dateLabel} (${formatRupiah(lowestActiveDay.recognizedRevenueRp)}).`
-      : '';
-    dailyNarrative = `Dalam ${dayCount} hari pemantauan (${window.label}), masuk ${totalNewOrders} order (${totalNewPairs} pasang sepatu; rata-rata ${(totalNewOrders / dayCount).toFixed(1)} order & ${(totalNewPairs / dayCount).toFixed(1)} pasang/hari) dengan total pendapatan diakui ${formatRupiah(totalRecognizedRevenueRp)} dan kontribusi operasional ${formatRupiah(totalDailyContributionRp)}. ${peakInfo}${lowInfo}`;
-  }
+  const dailyNarrative =
+    activeDays.length === 0
+      ? `Belum ada order baru maupun pendapatan diakui pada rentang ${window.label}. Catat order POS baru dan selesaikan tahap QC agar performa harian terbentuk otomatis.`
+      : (() => {
+          const peakInfo = peakDay
+            ? `Hari puncak terjadi pada ${peakDay.dayNameId}, ${peakDay.dateLabel} dengan pendapatan diakui ${formatRupiah(peakDay.recognizedRevenueRp)} (${peakDay.newOrdersCount} order baru, ${peakDay.newPairsCount} pasang).`
+            : '';
+          const lowInfo =
+            lowestActiveDay && lowestActiveDay.dateLabel !== peakDay?.dateLabel
+              ? ` Hari aktif terendah pada ${lowestActiveDay.dayNameId}, ${lowestActiveDay.dateLabel} (${formatRupiah(lowestActiveDay.recognizedRevenueRp)}).`
+              : '';
+          return `Dalam ${dayCount} hari pemantauan (${window.label}), masuk ${totalNewOrders} order (${totalNewPairs} pasang sepatu; rata-rata ${(totalNewOrders / dayCount).toFixed(1)} order & ${(totalNewPairs / dayCount).toFixed(1)} pasang/hari) dengan total pendapatan diakui ${formatRupiah(totalRecognizedRevenueRp)} dan kontribusi operasional ${formatRupiah(totalDailyContributionRp)}. ${peakInfo}${lowInfo}`;
+        })();
 
   return {
     rows: [...rows].reverse(),

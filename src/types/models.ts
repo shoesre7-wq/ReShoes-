@@ -40,6 +40,7 @@ export const SHOE_STATUS_LABELS: Record<ShoeStatus, string> = {
 export type AssignmentStatus =
   | 'LOCKED'
   | 'WAITING'
+  | 'READY'
   | 'CLAIMED'
   | 'IN_PROGRESS'
   | 'PENDING_QC'
@@ -48,13 +49,14 @@ export type AssignmentStatus =
   | 'ARCHIVED';
 
 export const ASSIGNMENT_STATUS_LABELS: Record<AssignmentStatus, string> = {
-  LOCKED: 'Terkunci',
-  WAITING: 'Waiting',
-  CLAIMED: 'Diambil',
-  IN_PROGRESS: 'Dikerjakan',
-  PENDING_QC: 'Menunggu QC',
-  APPROVED: 'QC Disetujui',
-  REWORK: 'Rework',
+  LOCKED: 'Belum Dapat Dimulai',
+  WAITING: 'Menunggu Giliran',
+  READY: 'Siap Diambil',
+  CLAIMED: 'Diambil Teknisi',
+  IN_PROGRESS: 'Sedang Dikerjakan',
+  PENDING_QC: 'Menunggu Persetujuan',
+  APPROVED: 'Tahapan Selesai',
+  REWORK: 'Perlu Perbaikan',
   ARCHIVED: 'Diarsipkan',
 };
 
@@ -522,6 +524,15 @@ export interface Order {
   recognizedAtMillis?: number | null;
 }
 
+export type ShoeQueueStatus = 'ACTIVE' | 'HOLD' | 'BLOCKED' | 'COMPLETED';
+
+export const SHOE_QUEUE_STATUS_LABELS: Record<ShoeQueueStatus, string> = {
+  ACTIVE: 'Aktif di Antrean',
+  HOLD: 'Ditahan (Hold)',
+  BLOCKED: 'Tertahan (Blocked)',
+  COMPLETED: 'Selesai',
+};
+
 export interface Shoe {
   id: string;
   orderId: string;
@@ -551,6 +562,11 @@ export interface Shoe {
   posPriceRp: number;
   directMaterialCostRp: number;
   recognizedRevenueAtMillis?: number | null;
+  globalQueueSeq?: number;
+  queueStatus?: ShoeQueueStatus;
+  holdReason?: string | null;
+  heldById?: string | null;
+  heldAtMillis?: number | null;
 }
 
 export interface WorkAssignment {
@@ -583,8 +599,12 @@ export interface WorkAssignment {
   archived: boolean;
   archiveBatchId?: string | null;
   deadlineMillis: number;
+  queueNumber?: number;
+  stageQueueKey?: string;
+  claimedAtMillis?: number | null;
   startedAtMillis?: number | null;
   completedAtMillis?: number | null;
+  approvedAtMillis?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -941,8 +961,75 @@ export interface MonthlyOrderBatchResetPlan {
   blockerReason?: string | null;
 }
 
+export type ProductionNotificationType =
+  | 'NEW_ORDER'
+  | 'TECHNICIAN_TURN'
+  | 'STAGE_COMPLETED'
+  | 'REMINDER'
+  | 'OVERDUE'
+  | 'REWORK'
+  | 'HOLD'
+  | 'QC_APPROVED';
+
+export const PRODUCTION_NOTIFICATION_LABELS: Record<ProductionNotificationType, string> = {
+  NEW_ORDER: 'Order Baru',
+  TECHNICIAN_TURN: 'Giliran Teknisi',
+  STAGE_COMPLETED: 'Tahapan Selesai',
+  REMINDER: 'Pengingat',
+  OVERDUE: 'Keterlambatan',
+  REWORK: 'Rework',
+  HOLD: 'Order Ditahan',
+  QC_APPROVED: 'QC Disetujui',
+};
+
+export interface ProductionNotification {
+  id: string;
+  userId: string;
+  workOrderId: string;
+  shoeCode: string;
+  notificationType: ProductionNotificationType;
+  title: string;
+  message: string;
+  isRead: boolean;
+  idempotencyKey: string;
+  deepLinkScreen: AppScreenId;
+  createdAt: number;
+}
+
+export interface ProductionQueueOverride {
+  id: string;
+  workOrderId: string;
+  shoeCode: string;
+  stageId: string;
+  stageName: string;
+  oldQueueNumber: number;
+  newQueueNumber: number;
+  supervisorId: string;
+  supervisorName: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface ProductionAuditLog {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorRole: AppRole;
+  action: string;
+  entityType: string;
+  entityId: string;
+  workOrderCode?: string | null;
+  stageName?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
+  reason?: string | null;
+  createdAt: number;
+}
+
 export type AppScreenId =
   | 'dashboard'
+  | 'production_queue'
+  | 'production_control_center'
   | 'waiting_list'
   | 'tasks'
   | 'qc'
