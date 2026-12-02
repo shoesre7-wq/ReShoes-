@@ -104,6 +104,7 @@ import com.example.util.Formatters
 import com.example.util.PreparedWorkPhoto
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -863,7 +864,9 @@ class ReShoesViewModel(
                 val res = block()
                 succeeded = true
                 Result.success(res)
-            } catch (err: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
                 Result.failure(err)
             } finally {
                 idempotencyGuard.release(mutationKey, succeeded = succeeded)

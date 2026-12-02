@@ -1,0 +1,30 @@
+name: Android build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36.1" "platform-tools" "build-tools;36.0.0"
+      - name: Prepare test-only Firebase config and debug key
+        run: |
+          cat > app/google-services.json <<'EOF'
+          {"project_info":{"project_number":"1","project_id":"reshoes-ci-test","storage_bucket":"reshoes-ci-test.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:1:android:0000000000000000","android_client_info":{"package_name":"com.aistudio.reshoestech.krmvqz"}},"oauth_client":[{"client_id":"000000000000-test.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"test-only-key"}],"services":{"appinvite_service":{"other_platform_oauth_client":[{"client_id":"000000000000-test.apps.googleusercontent.com","client_type":3}]}}}]}
+          EOF
+          keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unit tests and assemble debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug

@@ -46,7 +46,7 @@ import java.util.UUID
 class LocalFirstCatalogAndManagementRepository(
     private val db: ReShoesDatabase
 ) {
-    private val dao get() = db.reShoesDao()
+    private val dao get() = db.dao()
     private val invDao get() = db.inventoryAndCatalogDao()
     private val ownerDao get() = db.ownerFinancialDao()
     private val posDao get() = db.posOperationsDao()
@@ -373,7 +373,7 @@ class LocalFirstCatalogAndManagementRepository(
                 status = status.name,
                 createdById = existing?.createdById ?: actor.id,
                 createdByName = existing?.createdByName ?: actor.displayName,
-                approvedById = if (status == OpexStatus.PAID) actor.id else existing?.approvedById,
+                approvedById = if (status == OpexStatus.APPROVED) actor.id else existing?.approvedById,
                 createdAt = existing?.createdAt ?: now,
                 updatedAt = now
             )
@@ -410,7 +410,7 @@ class LocalFirstCatalogAndManagementRepository(
                 ?: throw IllegalStateException("Biaya operasional tidak ditemukan.")
             updated = existing.copy(
                 status = newStatus.name,
-                approvedById = if (newStatus == OpexStatus.PAID) actor.id else existing.approvedById,
+                approvedById = if (newStatus == OpexStatus.APPROVED) actor.id else existing.approvedById,
                 updatedAt = now
             )
             ownerDao.upsertOperatingExpense(updated)

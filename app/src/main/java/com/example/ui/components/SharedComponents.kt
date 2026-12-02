@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,6 +90,8 @@ import com.example.ui.theme.AppComponentSize
 import com.example.ui.theme.AppIconSize
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.LocalThemeController
 import com.example.ui.theme.tabular
 import com.example.util.Formatters
 import java.io.File
@@ -115,6 +118,33 @@ fun reShoesInputColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedPlaceholderColor = AppColors.TextMuted,
     unfocusedPlaceholderColor = AppColors.TextMuted
 )
+
+@Composable
+fun AppearanceModePicker(modifier: Modifier = Modifier) {
+    val themeController = LocalThemeController.current
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+    ) {
+        AppThemeMode.entries.forEach { mode ->
+            FilterChip(
+                selected = themeController.mode == mode,
+                onClick = { themeController.onSelectMode(mode) },
+                label = {
+                    Text(
+                        text = mode.shortLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("appearance_mode_${mode.storageKey}")
+            )
+        }
+    }
+}
 
 /**
  * Editorial Surface-Integrated Header Bar (Warm Ivory in Light Mode, Deep Obsidian in Dark Mode)
@@ -440,7 +470,7 @@ fun StatusBadge(
         "WAITING", "OPEN" -> StatusVisual(
             AppColors.InfoContainer,
             AppColors.Info,
-            "Waiting",
+            "Menunggu",
             Icons.Outlined.HourglassEmpty
         )
         "CLAIMED" -> StatusVisual(
@@ -476,7 +506,7 @@ fun StatusBadge(
         "REWORK", "REJECTED" -> StatusVisual(
             AppColors.ErrorContainer,
             AppColors.Error,
-            if (status == "REWORK") "Rework" else "Ditolak",
+            if (status == "REWORK") "Perbaikan" else "Ditolak",
             Icons.Outlined.ErrorOutline
         )
         "PARTIALLY_PAID" -> StatusVisual(
@@ -494,7 +524,11 @@ fun StatusBadge(
         "LOCKED", "DRAFT", "GENERATED" -> StatusVisual(
             AppColors.SurfaceElevated,
             AppColors.TextSecondary,
-            status,
+            when (status) {
+                "LOCKED" -> "Terkunci"
+                "DRAFT" -> "Draf"
+                else -> "Dibuat"
+            },
             Icons.Outlined.Inventory2
         )
         else -> StatusVisual(
@@ -795,7 +829,7 @@ fun QcPassRateCard(
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Quality Control Pass Rate",
+                    text = "Tingkat Lolos QC",
                     style = MaterialTheme.typography.titleMedium,
                     color = AppColors.TextPrimary
                 )
@@ -808,7 +842,7 @@ fun QcPassRateCard(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusBadge(status = "APPROVED", labelOverride = "Lolos $qcPassRate%")
-                    StatusBadge(status = "REWORK", labelOverride = "Rework $reworkRate%")
+                    StatusBadge(status = "REWORK", labelOverride = "Perbaikan $reworkRate%")
                 }
             }
         }

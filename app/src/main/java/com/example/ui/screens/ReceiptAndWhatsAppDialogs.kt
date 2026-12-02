@@ -302,7 +302,7 @@ fun OrderPhotoThumbnailBox(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Menunggu Sync",
+                    text = "Menunggu Sinkronisasi",
                     style = MaterialTheme.typography.labelSmall,
                     color = AppColors.Warning,
                     fontSize = 8.sp,
@@ -560,7 +560,7 @@ fun OrderPhotoFullScreenDialog(
                     if (onRetryUpload != null) {
                         Spacer(Modifier.height(10.dp))
                         PrimaryButton(
-                            text = "Coba Lagi Upload",
+                            text = "Coba Unggah Lagi",
                             icon = Icons.Outlined.Refresh,
                             onClick = {
                                 onRetryUpload()

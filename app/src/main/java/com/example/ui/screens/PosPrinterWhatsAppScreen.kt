@@ -471,7 +471,7 @@ private fun PrinterAndReceiptConfigTab(
                     OutlinedTextField(
                         value = draft.tagline,
                         onValueChange = { draft = draft.copy(tagline = it) },
-                        label = { Text("Tagline") },
+                        label = { Text("Slogan") },
                         singleLine = true,
                         colors = reShoesInputColors(),
                         shape = RoundedCornerShape(AppRadius.Lg),
@@ -577,7 +577,7 @@ private fun PrinterAndReceiptConfigTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SecondaryButton(
-                        text = if (isTestingPrint) "Menguji..." else "Test Print",
+                        text = if (isTestingPrint) "Menguji..." else "Uji Cetak",
                         icon = Icons.Outlined.Print,
                         enabled = !isTestingPrint,
                         onClick = {
@@ -736,7 +736,7 @@ private fun WhatsAppTemplatesTab(
                     horizontalArrangement = Arrangement.End
                 ) {
                     SecondaryButton(
-                        text = "Edit Template",
+                        text = "Ubah Template",
                         icon = Icons.Outlined.Edit,
                         onClick = { onEditTemplate(tpl) },
                         modifier = Modifier.testTag("edit_wa_tpl_${tpl.templateKey}")
@@ -781,7 +781,7 @@ private fun EditWhatsAppTemplateDialog(
         shape = RoundedCornerShape(AppRadius.Modal),
         title = {
             Text(
-                text = "Edit Template WhatsApp",
+                text = "Ubah Template WhatsApp",
                 style = MaterialTheme.typography.titleLarge,
                 color = AppColors.TextPrimary
             )

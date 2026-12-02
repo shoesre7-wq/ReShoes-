@@ -103,7 +103,7 @@ internal fun OwnerOpexTab(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FinanceKpiCard(
-                        title = "OPEX Approved",
+                        title = "OPEX Disetujui",
                         value = Formatters.formatRupiah(c.totalOpexRp),
                         sub = "Rasio: ${FinancialCalculationEngine.formatPercentOrNa(c.opexRatioPct)} (Maks ${FinancialCalculationEngine.formatPercentOrNa(t.maxOpexRatioPct)})",
                         growthPct = analytics.opexGrowthPct,
@@ -112,7 +112,7 @@ internal fun OwnerOpexTab(
                         modifier = Modifier.weight(1f)
                     )
                     FinanceKpiCard(
-                        title = "Draft / Ditolak",
+                        title = "Draf / Ditolak",
                         value = Formatters.formatRupiah(c.draftOpexRp),
                         sub = "Ditolak: ${Formatters.formatRupiah(c.rejectedOpexRp)}",
                         growthPct = null,
@@ -174,7 +174,7 @@ internal fun OwnerOpexTab(
             item {
                 EmptyStateCard(
                     title = "Belum Ada Transaksi OPEX",
-                    subtitle = "Catat biaya operasional seperti sewa ruko, listrik, gaji non-teknisi, marketing, dan packaging untuk perhitungan Operating Profit akurat.",
+                    subtitle = "Catat biaya seperti sewa, listrik, gaji non-teknisi, pemasaran, dan kemasan agar laba operasional lebih akurat.",
                     icon = Icons.Outlined.Payments
                 )
             }
@@ -238,7 +238,7 @@ internal fun OwnerOpexTab(
                     ) {
                         if (item.opexStatus != OpexStatus.APPROVED) {
                             SecondaryButton(
-                                text = "Approve",
+                                text = "Setujui",
                                 icon = Icons.Outlined.Check,
                                 onClick = { onUpdateOpexStatus(item.id, OpexStatus.APPROVED) },
                                 modifier = Modifier.weight(1f)
@@ -434,7 +434,7 @@ private fun OpexFormDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DarkFilterChip(
                         selected = status == OpexStatus.APPROVED,
-                        label = "Langsung Approve",
+                        label = "Setujui langsung",
                         onClick = { status = OpexStatus.APPROVED }
                     )
                     DarkFilterChip(

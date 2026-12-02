@@ -191,7 +191,7 @@ fun TasksScreen(
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
                 ) {
                     val tabs = listOf(
-                        "ACTIVE" to "Aktif & Rework",
+                        "ACTIVE" to "Aktif & Perbaikan",
                         "PENDING_QC" to "Menunggu QC",
                         "APPROVED" to "Disetujui QC",
                         "ALL" to "Semua"
@@ -216,7 +216,7 @@ fun TasksScreen(
                     item {
                         EmptyStateCard(
                             title = "Belum Ada Tugas di Kategori Ini",
-                            subtitle = "Ambil tahapan pekerjaan dari tab Antrean (Waiting List) untuk mulai bekerja.",
+                            subtitle = "Ambil tahapan pekerjaan dari Antrean untuk mulai bekerja.",
                             icon = Icons.Outlined.Build
                         )
                     }
@@ -407,7 +407,7 @@ private fun TaskListCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Warning,
-                        contentDescription = "Alasan Rework",
+                        contentDescription = "Alasan Perbaikan",
                         tint = AppColors.Error,
                         modifier = Modifier.size(16.dp)
                     )
@@ -572,7 +572,7 @@ private fun TaskDetailDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Catatan Revisi QC: ${assignment.qcRejectionReason}\n(Rework tidak menambah upah otomatis)",
+                            text = "Catatan Revisi QC: ${assignment.qcRejectionReason}\n(Perbaikan tidak otomatis menambah upah)",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.Error,
                             modifier = Modifier.padding(10.dp)
@@ -624,9 +624,9 @@ private fun TaskDetailDialog(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Dokumentasi Foto Tahap (Opsional)", style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
                         Text(
-                            text = "• Before: ${if (hasBefore) "Tersimpan" else "Opsional"}\n" +
-                                "• Process: ${if (hasProcess) "Tersimpan" else "Opsional"}\n" +
-                                "• After: ${if (hasAfter) "Tersimpan" else "Opsional"}",
+                            text = "• Sebelum: ${if (hasBefore) "Tersimpan" else "Opsional"}\n" +
+                                "• Proses: ${if (hasProcess) "Tersimpan" else "Opsional"}\n" +
+                                "• Sesudah: ${if (hasAfter) "Tersimpan" else "Opsional"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.TextSecondary
                         )
@@ -636,7 +636,7 @@ private fun TaskDetailDialog(
                 if (canWork) {
                     if (assignment.status == AssignmentStatus.CLAIMED.name || assignment.status == AssignmentStatus.REWORK.name) {
                         PrimaryButton(
-                            text = if (assignment.status == AssignmentStatus.REWORK.name) "Mulai Perbaikan Rework" else "Mulai Pengerjaan",
+                            text = if (assignment.status == AssignmentStatus.REWORK.name) "Mulai Perbaikan" else "Mulai Pengerjaan",
                             icon = Icons.Outlined.PlayArrow,
                             onClick = onStartTask,
                             modifier = Modifier
@@ -772,7 +772,7 @@ private fun TaskDetailDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("Reassign ke Teknisi Lain", color = AppColors.PrimaryHover)
+                        Text("Alihkan ke Teknisi Lain", color = AppColors.PrimaryHover)
                     }
                 }
             }
@@ -807,7 +807,7 @@ private fun TaskDetailDialog(
             onDismissRequest = { showReassignDialog = false },
             containerColor = AppColors.ModalBackground,
             shape = RoundedCornerShape(AppRadius.Modal),
-            title = { Text("Reassign Pekerjaan", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
+            title = { Text("Alihkan Pekerjaan", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     technicians.forEach { t ->
@@ -826,7 +826,7 @@ private fun TaskDetailDialog(
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
-                        label = { Text("Alasan Reassignment (Wajib)") },
+                        label = { Text("Alasan Pengalihan (Wajib)") },
                         colors = reShoesInputColors(),
                         shape = RoundedCornerShape(AppRadius.Lg),
                         modifier = Modifier.fillMaxWidth()

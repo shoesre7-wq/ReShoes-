@@ -120,7 +120,7 @@ fun OwnerFinancialCenterScreen(
         ) {
             ReShoesTopBar(
                 title = "Akses Terbatas",
-                subtitle = "Owner Financial Center",
+                subtitle = "Pusat Keuangan Owner",
                 onBack = onBack
             )
             Box(
@@ -166,7 +166,7 @@ fun OwnerFinancialCenterScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = "Owner Financial Center",
+            title = "Pusat Keuangan Owner",
             subtitle = "${analytics.window.label} • Khusus Owner",
             onBack = onBack,
             modifier = Modifier.testTag("owner_finance_back_button")
@@ -319,7 +319,7 @@ private fun OwnerOverviewTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "LABA OPERASIONAL (OPERATING PROFIT)",
+                            text = "LABA OPERASIONAL",
                             style = MaterialTheme.typography.labelSmall,
                             color = AppColors.TextSecondary,
                             fontWeight = FontWeight.SemiBold
@@ -404,7 +404,7 @@ private fun OwnerOverviewTab(
                         onClick = { onJumpTab(OwnerFinanceTab.PNL) }
                     )
                     FinanceKpiCard(
-                        title = "Contribution Profit",
+                        title = "Laba Kontribusi",
                         value = Formatters.formatRupiah(c.contributionProfitRp),
                         sub = "Margin ${FinancialCalculationEngine.formatPercentOrNa(c.contributionMarginPct)} (Tgt ${FinancialCalculationEngine.formatPercentOrNa(t.targetContributionMarginPct)})",
                         growthPct = analytics.contributionGrowthPct,
@@ -433,7 +433,7 @@ private fun OwnerOverviewTab(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FinanceKpiCard(
-                        title = "Total OPEX Approved",
+                        title = "Total OPEX Disetujui",
                         value = Formatters.formatRupiah(c.totalOpexRp),
                         sub = "Rasio ${FinancialCalculationEngine.formatPercentOrNa(c.opexRatioPct)} (Maks ${FinancialCalculationEngine.formatPercentOrNa(t.maxOpexRatioPct)})",
                         growthPct = analytics.opexGrowthPct,
@@ -717,7 +717,7 @@ private fun ProfitBridgeChartCard(analytics: OwnerFinancialAnalytics) {
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "Struktur Laba Rugi (Profit Bridge)",
+                text = "Struktur Laba Rugi",
                 style = MaterialTheme.typography.titleMedium,
                 color = AppColors.TextPrimary
             )

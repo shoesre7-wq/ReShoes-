@@ -118,8 +118,8 @@ fun FinanceScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = if (uiState.isTechnician) "Pendapatan & Slip Saya" else "Pendapatan & Payroll",
-            subtitle = "Stage-Based Piece Rate • Upah diakui setelah QC disetujui",
+            title = if (uiState.isTechnician) "Pendapatan & Slip Saya" else "Pendapatan & Upah",
+            subtitle = "Upah per tahap • diakui setelah QC disetujui",
             trailing = {
                 Surface(
                     onClick = onOpenPayrollSummary,
@@ -134,7 +134,7 @@ fun FinanceScreen(
                     ) {
                         androidx.compose.material3.Icon(
                             imageVector = Icons.Outlined.TableChart,
-                            contentDescription = "Buka Tabel Ringkasan Payroll",
+                            contentDescription = "Buka ringkasan upah",
                             tint = AppColors.DeepNavy,
                             modifier = Modifier.size(16.dp)
                         )
@@ -167,14 +167,14 @@ fun FinanceScreen(
                 item {
                     DarkFilterChip(
                         selected = activeTab == "PAYROLL",
-                        label = "Payroll Bulanan (${monthPayrolls.size})",
+                        label = "Upah Bulanan (${monthPayrolls.size})",
                         onClick = { activeTab = "PAYROLL" }
                     )
                 }
                 item {
                     DarkFilterChip(
                         selected = false,
-                        label = "Ringkasan Tabel Payroll",
+                        label = "Ringkasan Upah",
                         onClick = onOpenPayrollSummary
                     )
                 }
@@ -269,7 +269,7 @@ fun FinanceScreen(
                     item {
                         EmptyStateCard(
                             title = "Belum Ada Transaksi Pendapatan",
-                            subtitle = "Pendapatan tercatat otomatis saat tahapan pekerjaan disetujui oleh Quality Control.",
+                            subtitle = "Pendapatan tercatat otomatis saat tahap pekerjaan disetujui QC.",
                             icon = Icons.Outlined.AccountBalanceWallet
                         )
                     }
@@ -309,7 +309,7 @@ fun FinanceScreen(
                         if (uiState.isManager) {
                             Spacer(Modifier.height(12.dp))
                             PrimaryButton(
-                                text = "Generate Payroll ${uiState.selectedPayrollMonth}",
+                                text = "Buat Penggajian ${uiState.selectedPayrollMonth}",
                                 icon = Icons.Outlined.AddCircleOutline,
                                 onClick = { onGeneratePayroll(uiState.selectedPayrollMonth) },
                                 modifier = Modifier
@@ -323,9 +323,9 @@ fun FinanceScreen(
                 if (monthPayrolls.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = "Belum Ada Payroll ${uiState.selectedPayrollMonth}",
-                            subtitle = if (uiState.isManager) "Klik tombol Generate Payroll di atas setelah ada pendapatan teknisi yang disetujui QC."
-                            else "Slip payroll Anda untuk periode ini akan tampil setelah diproses oleh Admin / Owner.",
+                            title = "Belum Ada Data Penggajian ${uiState.selectedPayrollMonth}",
+                            subtitle = if (uiState.isManager) "Buat penggajian setelah pendapatan teknisi disetujui QC."
+                            else "Slip upah periode ini akan tampil setelah diproses Admin atau Owner.",
                             icon = Icons.Outlined.Receipt
                         )
                     }
@@ -348,7 +348,7 @@ fun FinanceScreen(
                                     earnings = techEarnings,
                                     generatedBy = uiState.currentUserName
                                 )
-                                PdfReportGenerator.sharePdf(context, file, "Slip Payroll ${payroll.technicianName}")
+                                PdfReportGenerator.sharePdf(context, file, "Slip Upah ${payroll.technicianName}")
                             }
                         )
                     }
@@ -367,11 +367,11 @@ fun FinanceScreen(
             onDismissRequest = { adjustTarget = null },
             containerColor = AppColors.ModalBackground,
             shape = RoundedCornerShape(AppRadius.Modal),
-            title = { Text("Adjustment Keuangan", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
+            title = { Text("Penyesuaian Keuangan", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Koreksi payroll ${adjPayroll.technicianName} (${adjPayroll.periodMonth}) dengan jejak audit.",
+                        text = "Koreksi upah ${adjPayroll.technicianName} (${adjPayroll.periodMonth}) dengan jejak audit.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextSecondary
                     )
@@ -391,7 +391,7 @@ fun FinanceScreen(
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
-                        label = { Text("Alasan Adjustment (Wajib)") },
+                        label = { Text("Alasan Penyesuaian (Wajib)") },
                         colors = reShoesInputColors(),
                         shape = RoundedCornerShape(AppRadius.Lg),
                         modifier = Modifier.fillMaxWidth()
@@ -436,7 +436,7 @@ fun FinanceScreen(
                     val res = OrderPhotoStorage.validateAndPrepareWorkPhotoFromUri(
                         context = context,
                         uri = uri,
-                        caption = "Bukti Bayar Payroll ${payPayroll.technicianName}"
+                        caption = "Bukti Pembayaran Upah ${payPayroll.technicianName}"
                     )
                 ) {
                     is OrderPhotoStorage.WorkPhotoValidationResult.Valid -> {
@@ -454,7 +454,7 @@ fun FinanceScreen(
             onDismissRequest = { paymentTarget = null },
             containerColor = AppColors.ModalBackground,
             shape = RoundedCornerShape(AppRadius.Modal),
-            title = { Text("Catat Pembayaran Payroll", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
+            title = { Text("Catat Pembayaran Upah", style = MaterialTheme.typography.titleLarge, color = AppColors.TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -623,8 +623,8 @@ private fun PayrollItemCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PayrollLine("Gross Earnings", Formatters.formatRupiah(payroll.grossEarningsRp))
-                    PayrollLine("Adjustment", Formatters.formatRupiah(payroll.adjustmentTotalRp))
+                    PayrollLine("Pendapatan Kotor", Formatters.formatRupiah(payroll.grossEarningsRp))
+                    PayrollLine("Penyesuaian", Formatters.formatRupiah(payroll.adjustmentTotalRp))
                     PayrollLine("Total Dibayar", Formatters.formatRupiah(payroll.totalPaidRp))
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 4.dp),
@@ -632,7 +632,7 @@ private fun PayrollItemCard(
                         color = AppColors.DividerSubtle
                     )
                     PayrollLine(
-                        label = "Saldo Outstanding",
+                        label = "Sisa Pembayaran",
                         value = Formatters.formatRupiah(payroll.outstandingRp),
                         bold = true,
                         valueColor = if (payroll.outstandingRp > 0) AppColors.Error else AppColors.Success
@@ -688,7 +688,7 @@ private fun PayrollItemCard(
                 }
                 if (isOwner) {
                     SecondaryButton(
-                        text = "Adjust",
+                        text = "Koreksi",
                         icon = Icons.Outlined.Tune,
                         onClick = onAdjustClick
                     )

@@ -59,7 +59,8 @@ data class LocalFirstSyncSummary(
     val lastError: String? = null,
     val conflictItems: List<PendingSyncOperationEntity> = emptyList(),
     val failedItems: List<PendingSyncOperationEntity> = emptyList(),
-    val pendingRecordKeys: Set<String> = emptySet()
+    val pendingRecordKeys: Set<String> = emptySet(),
+    val syncingRecordKeys: Set<String> = emptySet()
 ) {
     val totalUnsyncedCount: Int get() = pendingCount + syncingCount + failedCount + conflictCount
 
@@ -70,8 +71,8 @@ data class LocalFirstSyncSummary(
                 LocalSyncUiStatus.KONFLIK_DATA
             failedItems.any { it.tableName == tableName && it.recordLegacyId == recordLegacyId } ->
                 LocalSyncUiStatus.SINKRONISASI_GAGAL
-            key in pendingRecordKeys ->
-                if (syncingCount > 0) LocalSyncUiStatus.SEDANG_DISINKRONKAN else LocalSyncUiStatus.MENUNGGU_SINKRONISASI
+            key in syncingRecordKeys -> LocalSyncUiStatus.SEDANG_DISINKRONKAN
+            key in pendingRecordKeys -> LocalSyncUiStatus.MENUNGGU_SINKRONISASI
             else -> status
         }
     }
@@ -127,7 +128,9 @@ fun evaluateLocalSyncSummary(
         else -> LocalSyncUiStatus.TERSIMPAN_DI_PERANGKAT
     }
 
-    val pendingKeys = (pendingOps + syncingOps)
+    val pendingKeys = pendingOps
+        .mapTo(linkedSetOf()) { "${it.tableName}:${it.recordLegacyId}" }
+    val syncingKeys = syncingOps
         .mapTo(linkedSetOf()) { "${it.tableName}:${it.recordLegacyId}" }
 
     return LocalFirstSyncSummary(
@@ -143,7 +146,8 @@ fun evaluateLocalSyncSummary(
         lastError = latestError,
         conflictItems = conflictOps,
         failedItems = failedOps,
-        pendingRecordKeys = pendingKeys
+        pendingRecordKeys = pendingKeys,
+        syncingRecordKeys = syncingKeys
     )
 }
 

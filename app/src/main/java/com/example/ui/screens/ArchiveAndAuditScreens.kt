@@ -74,6 +74,7 @@ import com.example.data.remote.MonthlyBatchResetResult
 import com.example.data.remote.OrderDeletionResult
 import com.example.data.ReportType
 import com.example.ui.ReShoesUiState
+import com.example.ui.components.AppearanceModePicker
 import com.example.ui.components.DestructiveButton
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrimaryButton
@@ -162,7 +163,7 @@ fun ArchiveScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "• Data operasional selesai dipindah ke Historical Archive (bukan dihapus permanen).\n" +
-                            "• Data Teknisi, Layanan, Payroll, Earnings, Pembayaran, Adjustment, dan Audit Log TIDAK PERNAH dihapus.\n" +
+                            "• Data teknisi, katalog layanan, penggajian, pendapatan, pembayaran, penyesuaian, dan audit tidak pernah dihapus.\n" +
                             "• Persetujuan & Eksekusi Reset hanya dapat dijalankan oleh akun Owner.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppColors.TextSecondary
@@ -250,7 +251,7 @@ fun ArchiveScreen(
                                 color = AppColors.TextPrimary
                             )
                             Text(
-                                text = "Pemblokir — Pending QC: ${dryRun.blockedPendingQc} • Rework: ${dryRun.blockedRework} • Payroll Belum Lunas: ${dryRun.blockedUnpaidPayrolls}",
+                                text = "Tertahan — Menunggu QC: ${dryRun.blockedPendingQc} • Perbaikan: ${dryRun.blockedRework} • Upah belum lunas: ${dryRun.blockedUnpaidPayrolls}",
                                 style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = if (dryRun.canExecute) AppColors.Success else AppColors.Error,
                                 fontWeight = FontWeight.Medium
@@ -315,11 +316,11 @@ fun ArchiveScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StatusBadge(
                                     status = if (batch.qcClear) "APPROVED" else "REWORK",
-                                    labelOverride = if (batch.qcClear) "QC Clear" else "Pending QC"
+                                    labelOverride = if (batch.qcClear) "Lolos QC" else "Menunggu QC"
                                 )
                                 StatusBadge(
                                     status = if (batch.payrollClear) "PAID" else "PARTIALLY_PAID",
-                                    labelOverride = if (batch.payrollClear) "Payroll Lunas" else "Belum Lunas"
+                                    labelOverride = if (batch.payrollClear) "Upah Lunas" else "Belum Lunas"
                                 )
                             }
 
@@ -488,7 +489,7 @@ fun ArchiveScreen(
                         border = BorderStroke(1.dp, AppColors.Error.copy(alpha = 0.4f))
                     ) {
                         Text(
-                            text = "Order, sepatu, dan tugas selesai periode ${batch.periodLabel} akan dipindah ke Historical Archive. Payroll, earnings, dan audit tetap aman.",
+                            text = "Order, sepatu, dan tugas selesai periode ${batch.periodLabel} akan dipindah ke arsip riwayat. Data upah, pendapatan, dan audit tetap aman.",
                             style = MaterialTheme.typography.bodySmall,
                             color = AppColors.Error,
                             modifier = Modifier.padding(10.dp)
@@ -651,6 +652,22 @@ fun AuditAndProfileScreen(
                                 .fillMaxWidth()
                                 .testTag("sign_out_button")
                         )
+                    }
+                }
+            }
+
+            item {
+                ReShoesCard(
+                    containerColor = AppColors.SurfacePrimary,
+                    borderColor = AppColors.BorderDefault,
+                    contentPadding = PaddingValues(AppSpacing.Md)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+                        SectionHeader(
+                            title = "Tampilan Aplikasi",
+                            subtitle = "Pilih mode yang nyaman atau ikuti perangkat."
+                        )
+                        AppearanceModePicker()
                     }
                 }
             }
