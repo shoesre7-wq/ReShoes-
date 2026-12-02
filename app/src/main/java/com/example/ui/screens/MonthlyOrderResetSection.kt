@@ -190,13 +190,13 @@ fun MonthlyOrderResetCard(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Batch Reset Orderan Perbulan",
+                            text = "Reset Order Bulanan",
                             style = MaterialTheme.typography.titleMedium,
                             color = AppColors.TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Pilih satu atau beberapa bulan order untuk dibersihkan secara batch di Firestore",
+                            text = "Pilih bulan order yang akan dibersihkan sekaligus.",
                             style = MaterialTheme.typography.labelSmall,
                             color = AppColors.TextSecondary
                         )
@@ -360,7 +360,7 @@ fun MonthlyOrderResetCard(
                     } else if (batchPlan.totalTargetOrders == 0) {
                         "Tidak Ada Order Target ($targetPeriodSummary)"
                     } else {
-                        "Batch Reset ${batchPlan.totalTargetOrders} Order ($targetPeriodSummary)"
+                        "Reset ${batchPlan.totalTargetOrders} order ($targetPeriodSummary)"
                     },
                     icon = Icons.Outlined.DeleteForever,
                     enabled = !isResetting && batchPlan.totalTargetOrders > 0,
@@ -475,7 +475,7 @@ fun MonthlyOrderResetCard(
                         }
                     }
                     Text(
-                        text = "Aman: Master Layanan, Inventory, Teknisi, Payroll, Upah Teknisi, OPEX, Snapshot Laba Rugi, & Audit Log tetap utuh.",
+                        text = "Data aman: katalog layanan, persediaan, teknisi, penggajian, OPEX, snapshot laba rugi, dan audit tetap utuh.",
                         style = MaterialTheme.typography.labelSmall,
                         color = AppColors.Success,
                         fontWeight = FontWeight.Medium
@@ -517,7 +517,7 @@ fun MonthlyOrderResetCard(
             },
             confirmButton = {
                 DestructiveButton(
-                    text = "Eksekusi Batch Reset",
+                    text = "Jalankan Reset Bulanan",
                     icon = Icons.Outlined.CleaningServices,
                     enabled = isConfirmationValid && !isResetting,
                     onClick = {

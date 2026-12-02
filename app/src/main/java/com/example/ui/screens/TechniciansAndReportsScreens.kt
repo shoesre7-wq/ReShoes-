@@ -259,8 +259,8 @@ fun TechniciansScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             TechStatColumn("Tahap Lolos", "$approvedCount")
-                            TechStatColumn("QC Pass", "$qcPass%")
-                            TechStatColumn("Rework", "$reworkSum")
+                            TechStatColumn("Lolos QC", "$qcPass%")
+                            TechStatColumn("Perbaikan", "$reworkSum")
                             TechStatColumn("Total Upah", Formatters.formatRupiah(totalEarnings))
                         }
                     }
@@ -320,7 +320,7 @@ private fun TechnicianFormDialog(
         shape = RoundedCornerShape(AppRadius.Modal),
         title = {
             Text(
-                text = if (existing == null) "Tambah Anggota Tim" else "Edit Profil Teknisi",
+                text = if (existing == null) "Tambah Anggota Tim" else "Ubah Profil Teknisi",
                 style = MaterialTheme.typography.titleLarge,
                 color = AppColors.TextPrimary
             )
@@ -512,7 +512,7 @@ fun ReportsScreen(
     ) {
         ReShoesTopBar(
             title = "Pusat Laporan PDF",
-            subtitle = "Preview, bagikan, atau cetak 7 laporan operasional & finansial",
+            subtitle = "Pratinjau, bagikan, atau cetak 7 laporan operasional & keuangan",
             onBack = onBack,
             modifier = Modifier.testTag("reports_back_button")
         )
@@ -630,7 +630,7 @@ fun ReportsScreen(
                         horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
                     ) {
                         PrimaryButton(
-                            text = "Preview",
+                            text = "Pratinjau",
                             icon = Icons.Outlined.Visibility,
                             onClick = {
                                 val file = PdfReportGenerator.generateReportPdf(context, buildReportData(reportType))
@@ -725,7 +725,7 @@ fun PdfPreviewDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
                             Text(
-                                text = "Preview PDF",
+                                text = "Pratinjau PDF",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AppColors.BrandGold
                             )
@@ -759,7 +759,7 @@ fun PdfPreviewDialog(
                     if (pages.isEmpty()) {
                         item {
                             EmptyStateCard(
-                                title = "Preview Tidak Tersedia",
+                                title = "Pratinjau Tidak Tersedia",
                                 subtitle = "Gunakan tombol Bagikan atau Cetak untuk membuka dokumen PDF.",
                                 icon = Icons.Outlined.PictureAsPdf
                             )

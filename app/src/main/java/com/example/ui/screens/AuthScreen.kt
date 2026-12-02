@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.remote.CloudMembershipState
 import com.example.data.remote.WorkshopCloudConstants
+import com.example.ui.components.AppearanceModePicker
 import com.example.ui.components.DestructiveButton
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.ReShoesCard
@@ -107,7 +108,7 @@ fun GoogleSignInScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(AppColors.DeepNavy)
-                                .padding(horizontal = AppSpacing.Lg, vertical = AppSpacing.Lg),
+                                .padding(horizontal = AppSpacing.Md, vertical = AppSpacing.Md),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(AppSpacing.Sm)
                         ) {
@@ -115,7 +116,7 @@ fun GoogleSignInScreen(
                                 painter = painterResource(id = R.drawable.ic_reshoes_brand_logo),
                                 contentDescription = "Logo ReShoes",
                                 modifier = Modifier
-                                    .size(64.dp)
+                                    .size(56.dp)
                                     .clip(RoundedCornerShape(AppRadius.Lg))
                                     .border(1.5.dp, AppColors.BrandGold, RoundedCornerShape(AppRadius.Lg))
                             )
@@ -128,7 +129,7 @@ fun GoogleSignInScreen(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "Database Pusat Multi-User Real-Time",
+                                    text = "Ruang kerja terpadu untuk seluruh tim",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AppColors.OnNavySecondary,
                                     textAlign = TextAlign.Center
@@ -192,6 +193,13 @@ fun GoogleSignInScreen(
                                 )
                             }
                         }
+
+                        Text(
+                            text = "Tampilan",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppColors.TextSecondary
+                        )
+                        AppearanceModePicker()
 
                         if (!errorMessage.isNullOrBlank()) {
                             Surface(

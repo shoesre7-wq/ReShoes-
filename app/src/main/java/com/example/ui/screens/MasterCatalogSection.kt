@@ -118,9 +118,9 @@ fun MasterCatalogTabContent(
                         modifier = Modifier.weight(1f)
                     )
                     CatalogMiniStat(
-                        label = "Auto Potong Stok",
+                        label = "Potong Stok Otomatis",
                         value = "$linkedCount layanan",
-                        sub = "Terhubung Inventory",
+                        sub = "Terhubung ke Persediaan",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -509,7 +509,7 @@ fun EditCatalogItemDialog(
 
                 HorizontalDivider(color = AppColors.DividerSubtle)
                 Text(
-                    text = "Potong Stok Inventory Otomatis Saat Order",
+                    text = "Kurangi stok otomatis saat membuat order",
                     style = MaterialTheme.typography.labelMedium,
                     color = AppColors.TextPrimary,
                     fontWeight = FontWeight.SemiBold

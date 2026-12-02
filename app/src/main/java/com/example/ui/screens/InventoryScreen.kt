@@ -123,13 +123,13 @@ fun InventoryScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = "Inventory & Stok Bahan",
-            subtitle = "${allItems.size} item • ${lowStockItems.size} perlu reorder",
+            title = "Persediaan & Bahan",
+            subtitle = "${allItems.size} barang • ${lowStockItems.size} perlu restok",
             onBack = onBack,
             trailing = {
                 if (uiState.isManager) {
                     GoldAccentButton(
-                        text = "Item",
+                        text = "Barang",
                         icon = Icons.Outlined.Add,
                         onClick = { showCreateItemDialog = true },
                         modifier = Modifier.testTag("inventory_add_item_button")
@@ -159,7 +159,7 @@ fun InventoryScreen(
                             modifier = Modifier.weight(1f)
                         )
                         InventoryKpiBox(
-                            label = "Perlu Reorder",
+                            label = "Perlu Restok",
                             value = "${lowStockItems.size} item",
                             sub = if (lowStockItems.isEmpty()) "Semua stok aman" else "Segera restock",
                             accent = if (lowStockItems.isEmpty()) AppColors.Success else AppColors.Error,
@@ -292,7 +292,7 @@ fun InventoryScreen(
                 if (filteredItems.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = if (selectedTab == 1) "Semua Stok Aman" else "Item Inventory Tidak Ditemukan",
+                            title = if (selectedTab == 1) "Semua Stok Aman" else "Barang Tidak Ditemukan",
                             subtitle = if (selectedTab == 1) {
                                 "Tidak ada bahan yang menyentuh batas minimum reorder saat ini."
                             } else {
@@ -479,7 +479,7 @@ private fun InventoryItemCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Edit ${item.name}",
+                            contentDescription = "Ubah ${item.name}",
                             tint = AppColors.TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -697,16 +697,16 @@ private fun StockMovementDialog(
     var supplierText by remember(item) { mutableStateOf(item.supplierName ?: "") }
     var notesText by remember(item, movementType) {
         mutableStateOf(
-            if (movementType == InventoryMovementType.REORDER_RESTOCK) "Restock reorder otomatis dari batas minimum"
+            if (movementType == InventoryMovementType.REORDER_RESTOCK) "Restok otomatis dari batas minimum"
             else ""
         )
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val titleText = when (movementType) {
-        InventoryMovementType.STOCK_IN -> "Input Stok Masuk Manual"
-        InventoryMovementType.REORDER_RESTOCK -> "Reorder / Restock Bahan"
-        InventoryMovementType.STOCK_OUT_MANUAL -> "Catat Stok Keluar Manual"
+        InventoryMovementType.STOCK_IN -> "Catat Stok Masuk"
+        InventoryMovementType.REORDER_RESTOCK -> "Restok Bahan"
+        InventoryMovementType.STOCK_OUT_MANUAL -> "Catat Stok Keluar"
         else -> "Mutasi Stok"
     }
     val isInbound = movementType == InventoryMovementType.STOCK_IN || movementType == InventoryMovementType.REORDER_RESTOCK
@@ -860,7 +860,7 @@ private fun EditInventoryItemDialog(
         shape = RoundedCornerShape(AppRadius.Modal),
         title = {
             Text(
-                text = if (isNew) "Tambah Barang Inventory" else "Edit Pengaturan Barang",
+                text = if (isNew) "Tambah Barang" else "Ubah Pengaturan Barang",
                 style = MaterialTheme.typography.titleLarge,
                 color = AppColors.TextPrimary
             )
@@ -989,7 +989,7 @@ private fun EditInventoryItemDialog(
                     HorizontalDivider(color = AppColors.DividerSubtle)
                     if (!confirmDelete) {
                         DestructiveButton(
-                            text = "Hapus Barang Inventory",
+                            text = "Hapus Barang Persediaan",
                             icon = Icons.Outlined.Delete,
                             onClick = { confirmDelete = true },
                             modifier = Modifier.fillMaxWidth()

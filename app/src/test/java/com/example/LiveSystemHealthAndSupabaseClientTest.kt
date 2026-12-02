@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.localfirst.LocalFirstSyncSummary
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.OrderSyncCacheState
 import com.example.data.remote.SyncStage
@@ -76,7 +77,7 @@ class LiveSystemHealthAndSupabaseClientTest {
     }
 
     @Test
-    fun evaluateLiveSystemHealth_isLiveOnlyWhenAllSixSystemsActive() {
+    fun evaluateLiveSystemHealth_isLiveOnlyWhenAllSystemsActive() {
         val healthySnapshot = evaluateLiveSystemHealth(
             cloudSyncState = CloudSyncState(isOnline = true, stage = SyncStage.SYNCED),
             orderSyncState = OrderSyncCacheState(isListening = true, lastError = null),
@@ -93,12 +94,13 @@ class LiveSystemHealthAndSupabaseClientTest {
             hasServiceTemplates = true,
             hasCatalogItems = true,
             hasInventoryItems = true,
-            totalFailedPhotos = 0
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary()
         )
 
         assertTrue(healthySnapshot.allSystemsLive)
-        assertEquals(6, healthySnapshot.activeCount)
-        assertEquals(6, healthySnapshot.totalCount)
+        assertEquals(7, healthySnapshot.activeCount)
+        assertEquals(7, healthySnapshot.totalCount)
     }
 
     @Test
@@ -119,7 +121,8 @@ class LiveSystemHealthAndSupabaseClientTest {
             hasServiceTemplates = true,
             hasCatalogItems = true,
             hasInventoryItems = true,
-            totalFailedPhotos = 0
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary()
         )
         assertFalse(offline.allSystemsLive)
 
@@ -133,10 +136,11 @@ class LiveSystemHealthAndSupabaseClientTest {
             hasServiceTemplates = true,
             hasCatalogItems = true,
             hasInventoryItems = true,
-            totalFailedPhotos = 0
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary()
         )
         assertFalse(supabaseError.allSystemsLive)
-        assertEquals(5, supabaseError.activeCount)
+        assertEquals(6, supabaseError.activeCount)
 
         // 3. Failed photo upload
         val failedPhoto = evaluateLiveSystemHealth(
@@ -148,10 +152,11 @@ class LiveSystemHealthAndSupabaseClientTest {
             hasServiceTemplates = true,
             hasCatalogItems = true,
             hasInventoryItems = true,
-            totalFailedPhotos = 1
+            totalFailedPhotos = 1,
+            localFirstSyncSummary = LocalFirstSyncSummary()
         )
         assertFalse(failedPhoto.allSystemsLive)
-        assertEquals(5, failedPhoto.activeCount)
+        assertEquals(6, failedPhoto.activeCount)
 
         // 4. Session expired
         val expired = evaluateLiveSystemHealth(
@@ -163,9 +168,61 @@ class LiveSystemHealthAndSupabaseClientTest {
             hasServiceTemplates = true,
             hasCatalogItems = true,
             hasInventoryItems = true,
-            totalFailedPhotos = 0
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary()
         )
         assertFalse(expired.allSystemsLive)
-        assertEquals(5, expired.activeCount)
+        assertEquals(6, expired.activeCount)
+    }
+
+    @Test
+    fun evaluateLiveSystemHealth_marksLocalOutboxFailuresForAttention() {
+        val snapshot = evaluateLiveSystemHealth(
+            cloudSyncState = CloudSyncState(isOnline = true, stage = SyncStage.SYNCED),
+            orderSyncState = OrderSyncCacheState(isListening = true, lastError = null),
+            hasActiveMember = true,
+            sessionExpired = false,
+            supabaseStatus = SupabaseGatewayStatus(
+                backendMode = CloudBackendMode.SUPABASE_DUAL_SYNC,
+                isConfigured = true,
+                realtimeState = SupabaseRealtimeConnectionState.CONNECTED
+            ),
+            hasServiceTemplates = true,
+            hasCatalogItems = true,
+            hasInventoryItems = true,
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary(failedCount = 2, conflictCount = 1)
+        )
+
+        assertFalse(snapshot.allSystemsLive)
+        assertEquals(6, snapshot.activeCount)
+        assertEquals(
+            "2 gagal • 1 konflik perlu ditinjau",
+            snapshot.modules.single { it.id == "local_first" }.detail
+        )
+    }
+
+    @Test
+    fun evaluateLiveSystemHealth_doesNotClaimLiveWhileLocalChangesArePending() {
+        val snapshot = evaluateLiveSystemHealth(
+            cloudSyncState = CloudSyncState(isOnline = true, stage = SyncStage.SYNCED),
+            orderSyncState = OrderSyncCacheState(isListening = true, lastError = null),
+            hasActiveMember = true,
+            sessionExpired = false,
+            supabaseStatus = SupabaseGatewayStatus(
+                backendMode = CloudBackendMode.SUPABASE_DUAL_SYNC,
+                isConfigured = true,
+                realtimeState = SupabaseRealtimeConnectionState.CONNECTED
+            ),
+            hasServiceTemplates = true,
+            hasCatalogItems = true,
+            hasInventoryItems = true,
+            totalFailedPhotos = 0,
+            localFirstSyncSummary = LocalFirstSyncSummary(pendingCount = 1)
+        )
+
+        assertFalse(snapshot.allSystemsLive)
+        assertEquals(6, snapshot.activeCount)
+        assertEquals("1 menunggu sinkronisasi", snapshot.modules.single { it.id == "local_first" }.detail)
     }
 }

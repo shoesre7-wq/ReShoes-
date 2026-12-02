@@ -129,7 +129,7 @@ internal fun OwnerBusinessPerformanceTab(
                     barColor = if ((c.contributionMarginPct ?: 0.0) >= t.targetContributionMarginPct) AppColors.Success else AppColors.Warning
                 )
                 HorizontalMetricBar(
-                    label = "Operating Profit Margin (Target ${FinancialCalculationEngine.formatPercentOrNa(t.targetOperatingProfitMarginPct)})",
+                    label = "Margin laba operasional (target ${FinancialCalculationEngine.formatPercentOrNa(t.targetOperatingProfitMarginPct)})",
                     valueText = FinancialCalculationEngine.formatPercentOrNa(c.operatingProfitMarginPct),
                     fraction = ((c.operatingProfitMarginPct ?: 0.0).coerceAtLeast(0.0) / 100.0).toFloat().coerceIn(0.02f, 1f),
                     barColor = if ((c.operatingProfitMarginPct ?: 0.0) >= t.targetOperatingProfitMarginPct) AppColors.Success else AppColors.Error
@@ -148,7 +148,7 @@ internal fun OwnerBusinessPerformanceTab(
             ReShoesCard(contentPadding = PaddingValues(14.dp)) {
                 SectionHeader(
                     title = "Simulasi Pricing & Efisiensi Margin",
-                    subtitle = "Proyeksi dampak terhadap Operating Profit (berbasis data aktual)"
+                    subtitle = "Proyeksi dampak pada laba operasional dari data aktual"
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -181,13 +181,13 @@ internal fun OwnerBusinessPerformanceTab(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Proyeksi Operating Profit: ${Formatters.formatRupiah(projectedOpProfit)}",
+                            text = "Proyeksi Laba Operasional: ${Formatters.formatRupiah(projectedOpProfit)}",
                             style = MaterialTheme.typography.titleMedium.tabular(),
                             color = if (projectedOpProfit >= c.operatingProfitRp) AppColors.Success else AppColors.Warning,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Potensi Kenaikan Laba: ${Formatters.formatRupiah(projectedOpProfit - c.operatingProfitRp)} • Proyeksi Rev: ${Formatters.formatRupiah(projectedRev)}",
+                            text = "Potensi kenaikan laba: ${Formatters.formatRupiah(projectedOpProfit - c.operatingProfitRp)} • Proyeksi pendapatan: ${Formatters.formatRupiah(projectedRev)}",
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = AppColors.TextSecondary
                         )
@@ -248,13 +248,13 @@ internal fun OwnerBusinessPerformanceTab(
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Rev ${Formatters.formatRupiah(svc.revenueRp)} • Bahan ${Formatters.formatRupiah(svc.materialCostRp)} • Upah ${Formatters.formatRupiah(svc.laborCostRp)}",
+                        text = "Pendapatan ${Formatters.formatRupiah(svc.revenueRp)} • Bahan ${Formatters.formatRupiah(svc.materialCostRp)} • Upah ${Formatters.formatRupiah(svc.laborCostRp)}",
                         style = MaterialTheme.typography.labelSmall.tabular(),
                         color = AppColors.TextSecondary
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Contribution Profit: ${Formatters.formatRupiah(svc.contributionProfitRp)} (${FinancialCalculationEngine.formatPercentOrNa(svc.contributionMarginPct)})",
+                        text = "Laba Kontribusi: ${Formatters.formatRupiah(svc.contributionProfitRp)} (${FinancialCalculationEngine.formatPercentOrNa(svc.contributionMarginPct)})",
                         style = MaterialTheme.typography.labelLarge.tabular(),
                         color = if (svc.contributionProfitRp >= 0L) AppColors.Success else AppColors.Error,
                         fontWeight = FontWeight.Bold
@@ -319,7 +319,7 @@ private fun EditFinancialTargetDialog(
                 OutlinedTextField(
                     value = opmText,
                     onValueChange = { opmText = it.filter { c -> c.isDigit() }.take(2) },
-                    label = { Text("Target Operating Profit Margin (%)") },
+                    label = { Text("Target margin laba operasional (%)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = reShoesInputColors(),
@@ -391,7 +391,7 @@ internal fun OwnerAiAnalysisTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "AI Executive Financial Advisor",
+                            text = "Asisten AI Keuangan Owner",
                             style = MaterialTheme.typography.titleMedium,
                             color = AppColors.PrimaryHover,
                             fontWeight = FontWeight.Bold
@@ -588,7 +588,7 @@ internal fun OwnerFinancialReportsTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PrimaryButton(
-                        text = "Preview",
+                        text = "Pratinjau",
                         icon = Icons.Outlined.PictureAsPdf,
                         onClick = { generateAndAction(reportType, "PREVIEW") },
                         modifier = Modifier.weight(1f).testTag("owner_pdf_preview_${reportType.name.lowercase()}")

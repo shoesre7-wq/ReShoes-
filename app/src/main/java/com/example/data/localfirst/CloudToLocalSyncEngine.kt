@@ -44,7 +44,7 @@ enum class CloudApplyOutcome {
 class CloudToLocalSyncEngine(
     private val db: ReShoesDatabase
 ) {
-    private val dao get() = db.reShoesDao()
+    private val dao get() = db.dao()
     private val invDao get() = db.inventoryAndCatalogDao()
     private val ownerDao get() = db.ownerFinancialDao()
     private val pendingDao get() = db.pendingSyncDao()

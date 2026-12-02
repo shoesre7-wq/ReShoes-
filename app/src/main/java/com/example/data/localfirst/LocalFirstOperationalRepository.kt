@@ -67,7 +67,7 @@ import java.util.UUID
 class LocalFirstOperationalRepository(
     private val db: ReShoesDatabase
 ) {
-    private val dao get() = db.reShoesDao()
+    private val dao get() = db.dao()
     private val posDao get() = db.posOperationsDao()
     private val invDao get() = db.inventoryAndCatalogDao()
     private val pendingDao get() = db.pendingSyncDao()
@@ -129,7 +129,7 @@ class LocalFirstOperationalRepository(
         val orderUuid = UUID.randomUUID().toString()
         val orderId = "ord_$orderUuid"
         val now = System.currentTimeMillis()
-        val yearStr = Formatters.currentYear()
+        val yearStr = Formatters.currentPeriodMonth().substringBefore('-')
 
         // Persist photos to app-private storage BEFORE Room transaction (zero cloud wait!)
         val uploadTasks = mutableListOf<OrderPhotoUploadTask>()
@@ -223,16 +223,16 @@ class LocalFirstOperationalRepository(
 
             // Compute billing & per-shoe snapshot
             val computedSubtotal = shoeInputs.sumOf { input ->
-                val cat = catalogItems.firstOrNull { it.catalogCode == input.catalogCode }
-                    ?: ReShoesMasterCatalog.findByCode(input.catalogCode)
+                val cat = catalogItems.firstOrNull { it.catalogCode == input.serviceCatalogCode }
+                    ?: ReShoesMasterCatalog.findByCode(input.serviceCatalogCode)
                 if (input.posPriceRp > 0L) input.posPriceRp else (cat?.defaultPosPriceRp ?: 0L)
             }
             val totalBill = (computedSubtotal + billing.expressFeeRp + billing.deliveryFeeRp - billing.discountRp)
                 .coerceAtLeast(0L)
-            val paidNow = billing.amountPaidRp.coerceAtLeast(0L)
+            val paidNow = billing.amountPaidRp.coerceIn(0L, totalBill)
             val paymentStatus = when {
                 totalBill <= 0L || paidNow >= totalBill -> OrderPaymentStatus.PAID.name
-                paidNow > 0L -> OrderPaymentStatus.PARTIAL.name
+                paidNow > 0L -> OrderPaymentStatus.DP.name
                 else -> OrderPaymentStatus.UNPAID.name
             }
 
@@ -254,11 +254,11 @@ class LocalFirstOperationalRepository(
                 deliveryFeeRp = billing.deliveryFeeRp,
                 discountRp = billing.discountRp,
                 totalBillRp = totalBill,
-                downPaymentRp = billing.downPaymentRp,
+                downPaymentRp = paidNow,
                 amountPaidRp = paidNow,
                 paymentStatus = paymentStatus,
                 paymentMethod = billing.paymentMethod?.trim()?.ifBlank { null },
-                orderSource = billing.orderSource,
+                orderSource = billing.orderSource.name,
                 recognizedAtMillis = null
             )
             dao.upsertOrder(orderEntity)
@@ -331,9 +331,9 @@ class LocalFirstOperationalRepository(
             shoeInputs.forEachIndexed { idx, input ->
                 val shoeId = "shoe_${UUID.randomUUID().toString().replace("-", "").take(16)}"
                 val shoeCode = "$generatedOrderNumber-${(idx + 1).toString().padStart(2, '0')}"
-                val catalogItem = catalogItems.firstOrNull { it.catalogCode == input.catalogCode }
-                    ?: ReShoesMasterCatalog.findByCode(input.catalogCode)
-                val template = templates.firstOrNull { it.code == input.serviceCode && it.active }
+                val catalogItem = catalogItems.firstOrNull { it.catalogCode == input.serviceCatalogCode }
+                    ?: ReShoesMasterCatalog.findByCode(input.serviceCatalogCode)
+                val template = templates.firstOrNull { it.code == input.serviceCode.name && it.active }
                     ?: templates.firstOrNull { it.code == catalogItem?.workshopServiceCode?.name && it.active }
                     ?: templates.firstOrNull { it.active }
                 val activeStages = template?.stageConfigs
@@ -358,8 +358,8 @@ class LocalFirstOperationalRepository(
                     model = input.model?.trim()?.ifBlank { null },
                     color = input.color?.trim()?.ifBlank { null },
                     material = input.material?.trim()?.ifBlank { null },
-                    serviceCode = template?.code ?: input.serviceCode,
-                    serviceName = catalogItem?.displayName ?: template?.name ?: input.serviceCode,
+                    serviceCode = template?.code ?: input.serviceCode.name,
+                    serviceName = catalogItem?.displayName ?: template?.name ?: input.serviceCode.displayName,
                     templateId = template?.id ?: "tpl_default",
                     templateVersion = template?.version ?: 1L,
                     initialConditionNotes = input.initialConditionNotes?.trim()?.ifBlank { null },
@@ -372,8 +372,8 @@ class LocalFirstOperationalRepository(
                     deadlineMillis = deadlineMillis,
                     createdAt = now + idx,
                     updatedAt = now + idx,
-                    serviceCatalogCode = input.catalogCode,
-                    financialCategory = catalogItem?.financialCategory?.name ?: "DEEP_CLEANING",
+                    serviceCatalogCode = input.serviceCatalogCode,
+                    financialCategory = catalogItem?.financialCategory?.name ?: input.financialCategory.name,
                     posPriceRp = resolvedPrice,
                     directMaterialCostRp = resolvedMaterial,
                     recognizedRevenueAtMillis = null
@@ -608,7 +608,8 @@ class LocalFirstOperationalRepository(
             val check = OrderStatusSyncEngine.validateTransition(
                 role = actor.appRole,
                 currentStatus = currentStatus,
-                targetStatus = targetStatus
+                targetStatus = targetStatus,
+                isArchived = existing.archived
             )
             if (!check.allowed) {
                 throw SecurityException(check.reason ?: "Peran ${actor.appRole.name} tidak diizinkan mengubah status order ini.")
@@ -616,7 +617,7 @@ class LocalFirstOperationalRepository(
 
             val updated = existing.copy(
                 status = targetStatus.name,
-                recognizedAtMillis = if (targetStatus == OrderStatus.COMPLETED || targetStatus == OrderStatus.DELIVERED) {
+                recognizedAtMillis = if (targetStatus == OrderStatus.COMPLETED) {
                     existing.recognizedAtMillis ?: now
                 } else {
                     existing.recognizedAtMillis
@@ -711,7 +712,7 @@ class LocalFirstOperationalRepository(
             val newAmountPaid = existing.amountPaidRp + additionalPaymentRp
             val newPaymentStatus = when {
                 existing.totalBillRp <= 0L || newAmountPaid >= existing.totalBillRp -> OrderPaymentStatus.PAID.name
-                newAmountPaid > 0L -> OrderPaymentStatus.PARTIAL.name
+                newAmountPaid > 0L -> OrderPaymentStatus.DP.name
                 else -> OrderPaymentStatus.UNPAID.name
             }
             val updated = existing.copy(
@@ -810,7 +811,7 @@ class LocalFirstOperationalRepository(
                     .coerceAtLeast(0L)
                 val newPaymentStatus = when {
                     newTotal <= 0L || order.amountPaidRp >= newTotal -> OrderPaymentStatus.PAID.name
-                    order.amountPaidRp > 0L -> OrderPaymentStatus.PARTIAL.name
+                    order.amountPaidRp > 0L -> OrderPaymentStatus.DP.name
                     else -> OrderPaymentStatus.UNPAID.name
                 }
                 val updatedOrder = order.copy(
@@ -1194,7 +1195,7 @@ class LocalFirstOperationalRepository(
         db.withTransaction {
             val asg = dao.getAssignmentById(assignmentId)
                 ?: throw IllegalStateException("Tugas tidak ditemukan.")
-            val nextStatus = if (asg.requireQc) AssignmentStatus.PENDING_QC.name else AssignmentStatus.COMPLETED.name
+            val nextStatus = if (asg.requireQc) AssignmentStatus.PENDING_QC.name else AssignmentStatus.APPROVED.name
             updatedAsg = asg.copy(
                 status = nextStatus,
                 workNotes = workNotes?.trim()?.ifBlank { asg.workNotes } ?: asg.workNotes,
@@ -1332,7 +1333,7 @@ class LocalFirstOperationalRepository(
 
             updatedAsg = if (approved) {
                 asg.copy(
-                    status = AssignmentStatus.COMPLETED.name,
+                    status = AssignmentStatus.APPROVED.name,
                     completedAtMillis = now,
                     qcRejectionReason = null,
                     updatedAt = now
@@ -1473,7 +1474,7 @@ class LocalFirstOperationalRepository(
             )
         } else {
             val allDone = shoeAssignments.all {
-                it.id == completedAsg.id || it.status == AssignmentStatus.COMPLETED.name
+                it.id == completedAsg.id || it.status == AssignmentStatus.APPROVED.name
             }
             if (allDone) {
                 val doneShoe = shoe.copy(
@@ -1495,13 +1496,13 @@ class LocalFirstOperationalRepository(
                     nowMillis = now
                 )
 
-                // Check if all shoes in this order are completed -> mark Order READY_FOR_PICKUP
+                // Check if all shoes in this order are completed -> mark the order complete.
                 val order = dao.getOrderById(shoe.orderId)
                 if (order != null) {
                     val orderShoes = dao.observeShoes().first().filter { it.orderId == order.id }
                     if (orderShoes.all { it.id == doneShoe.id || it.status == ShoeStatus.COMPLETED.name }) {
                         val readyOrder = order.copy(
-                            status = OrderStatus.READY_FOR_PICKUP.name,
+                            status = OrderStatus.COMPLETED.name,
                             updatedAt = now
                         )
                         dao.upsertOrder(readyOrder)
@@ -1541,7 +1542,7 @@ class LocalFirstOperationalRepository(
             serviceName = asg.serviceName,
             stageName = asg.stageName,
             amountRp = asg.wageSnapshotRp,
-            periodMonth = Formatters.periodMonthFromMillis(now),
+            periodMonth = Formatters.toPeriodMonth(now),
             payrollId = null,
             paidStatus = PaidStatus.UNPAID.name,
             earnedAtMillis = now,

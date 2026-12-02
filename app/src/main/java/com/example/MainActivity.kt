@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -132,7 +133,10 @@ import com.example.ui.theme.AppComponentSize
 import com.example.ui.theme.AppIconSize
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ReShoesTheme
+import com.example.ui.theme.ThemeController
+import com.example.ui.theme.ThemePreferenceManager
 import com.example.ui.theme.tabular
 import com.example.util.ConnectivityMonitor
 import com.example.util.configureAppCheck
@@ -152,7 +156,22 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
-            ReShoesTheme {
+            val themePreferences = remember { ThemePreferenceManager(applicationContext) }
+            val themeMode by themePreferences.themeMode.collectAsStateWithLifecycle()
+            val isDark = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            val themeController = remember(themeMode, isDark) {
+                ThemeController(
+                    mode = themeMode,
+                    isDark = isDark,
+                    onSelectMode = themePreferences::setThemeMode,
+                    onToggleQuick = { themePreferences.toggleLightDark(isDark) }
+                )
+            }
+            ReShoesTheme(darkTheme = isDark, themeController = themeController) {
                 ReShoesAppRoot()
             }
         }
@@ -358,6 +377,11 @@ private fun AuthenticatedReShoesWorkspace(
             .background(AppColors.Background)
     ) {
         val useNavRail = maxWidth >= AppBreakpoints.TabletRail
+        val hasNavigationRail = useNavRail && isPrimaryRoute
+        val navigationRailWidth = if (hasNavigationRail) 81.dp else 0.dp
+        val contentInset = (
+            (maxWidth - navigationRailWidth - AppComponentSize.MaxContentWidth) / 2f
+        ).coerceAtLeast(0.dp)
 
         Scaffold(
             containerColor = AppColors.Background,
@@ -449,7 +473,7 @@ private fun AuthenticatedReShoesWorkspace(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail && isPrimaryRoute) {
+                if (hasNavigationRail) {
                     NavigationRail(
                         containerColor = AppColors.DeepNavy,
                         modifier = Modifier.fillMaxHeight()
@@ -512,6 +536,7 @@ private fun AuthenticatedReShoesWorkspace(
                         .weight(1f)
                         .fillMaxHeight()
                         .imePadding()
+                        .padding(horizontal = contentInset)
                 ) {
                     // Compact Live Connection, Identity, Async Upload & Real-Time Sync Status Strip
                     val failedOrderPhotoCount = remember(uiState.orderPhotos) {
@@ -533,6 +558,7 @@ private fun AuthenticatedReShoesWorkspace(
                         uiState.activeMember,
                         uiState.sessionExpired,
                         uiState.supabaseGatewayStatus,
+                        uiState.localFirstSyncSummary,
                         uiState.serviceTemplates.size,
                         uiState.activeCatalogItems.size,
                         uiState.effectiveInventoryItems.size,
@@ -547,7 +573,8 @@ private fun AuthenticatedReShoesWorkspace(
                             hasServiceTemplates = uiState.serviceTemplates.isNotEmpty(),
                             hasCatalogItems = uiState.activeCatalogItems.isNotEmpty(),
                             hasInventoryItems = uiState.effectiveInventoryItems.isNotEmpty(),
-                            totalFailedPhotos = totalFailedPhotoCount
+                            totalFailedPhotos = totalFailedPhotoCount,
+                            localFirstSyncSummary = uiState.localFirstSyncSummary
                         )
                     }
                     CloudSyncStatusStrip(
@@ -985,13 +1012,18 @@ private fun AuthenticatedReShoesWorkspace(
                 hasServiceTemplates = uiState.serviceTemplates.isNotEmpty(),
                 hasCatalogItems = uiState.activeCatalogItems.isNotEmpty(),
                 hasInventoryItems = uiState.effectiveInventoryItems.isNotEmpty(),
-                totalFailedPhotos = failedPhotosNow
+                totalFailedPhotos = failedPhotosNow,
+                localFirstSyncSummary = uiState.localFirstSyncSummary
             )
             LiveSystemHealthDialog(
                 snapshot = dialogHealth,
                 totalFailedPhotos = failedPhotosNow,
+                localFirstSyncSummary = uiState.localFirstSyncSummary,
                 onReconnectSupabase = { viewModel.reconnectSupabase() },
                 onRetryFailedPhotos = { viewModel.retryAllFailedUploads() },
+                onRetryFailedOutbox = { viewModel.retryFailedOutboxOperations() },
+                onResolveConflictKeepLocal = { viewModel.resolveOutboxConflictKeepLocal(it) },
+                onResolveConflictAcceptServer = { viewModel.resolveOutboxConflictAcceptServer(it) },
                 onDismiss = { showLiveHealthDialog = false }
             )
         }

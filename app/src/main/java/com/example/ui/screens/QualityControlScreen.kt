@@ -111,7 +111,7 @@ fun QualityControlScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             ReShoesTopBar(
-                title = "Quality Control (QC)",
+                title = "Pemeriksaan Kualitas (QC)",
                 subtitle = "Persetujuan QC mengakui upah teknisi & membuka tahap berikutnya",
                 trailing = {
                     ResponsiveViewModeToggle(
@@ -197,7 +197,7 @@ fun QualityControlScreen(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
                                 Text(
-                                    text = "Ketuk baris untuk membuka form inspeksi QC (Lulus / Rework).",
+                                    text = "Ketuk baris untuk memeriksa dan menyetujui tahapan kerja.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AppColors.TextMuted
                                 )
@@ -537,7 +537,7 @@ private fun QcInspectionDialog(
                 OutlinedTextField(
                     value = rejectReason,
                     onValueChange = { rejectReason = it },
-                    label = { Text("Alasan Penolakan (Wajib jika Tolak/Rework)") },
+                    label = { Text("Alasan wajib jika menolak atau meminta perbaikan") },
                     placeholder = { Text("Contoh: Lem masih terbuka di sisi depan...") },
                     colors = reShoesInputColors(),
                     shape = RoundedCornerShape(AppRadius.Lg),

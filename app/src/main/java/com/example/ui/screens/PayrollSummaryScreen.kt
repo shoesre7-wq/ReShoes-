@@ -162,7 +162,7 @@ fun PayrollSummaryScreen(
         listOf(
             ResponsiveTableColumn(id = "tech", header = "Teknisi", width = 148.dp, alignEnd = false),
             ResponsiveTableColumn(id = "stages", header = "Tahap Selesai", width = 94.dp, alignEnd = true),
-            ResponsiveTableColumn(id = "active", header = "Aktif / Rework", width = 98.dp, alignEnd = true),
+            ResponsiveTableColumn(id = "active", header = "Aktif / Perbaikan", width = 98.dp, alignEnd = true),
             ResponsiveTableColumn(id = "gross", header = "Upah Dasar", width = 120.dp, alignEnd = true),
             ResponsiveTableColumn(id = "adj", header = "Penyesuaian", width = 112.dp, alignEnd = true),
             ResponsiveTableColumn(id = "net", header = "Total Bersih", width = 122.dp, alignEnd = true),
@@ -275,8 +275,8 @@ fun PayrollSummaryScreen(
             .background(AppColors.Background)
     ) {
         ReShoesTopBar(
-            title = "Ringkasan Payroll",
-            subtitle = "Periode ${Formatters.formatPeriodMonthLabel(selectedMonth)} • Firestore Live",
+            title = "Ringkasan Penggajian",
+            subtitle = "Periode ${Formatters.formatPeriodMonthLabel(selectedMonth)} • Data cloud",
             onBack = onBack,
             trailing = {
                 IconButton(
@@ -298,7 +298,7 @@ fun PayrollSummaryScreen(
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Muat ulang data payroll dari Firestore",
+                            contentDescription = "Muat ulang ringkasan penggajian",
                             tint = AppColors.BrandGold
                         )
                     }
@@ -411,7 +411,7 @@ fun PayrollSummaryScreen(
                         KpiMetricCard(
                             title = "Tahapan Selesai",
                             value = "${summary.totals.completedStagesCount} Tahap",
-                            subtitle = "Aktif: ${summary.totals.activeStagesCount} • Rework: ${summary.totals.reworkCount}",
+                            subtitle = "Aktif: ${summary.totals.activeStagesCount} • Perbaikan: ${summary.totals.reworkCount}",
                             icon = Icons.Outlined.TaskAlt,
                             accentColor = AppColors.Info,
                             modifier = Modifier.weight(1f)
@@ -471,7 +471,7 @@ fun PayrollSummaryScreen(
                                     onClick = { onlyActiveInMonth = !onlyActiveInMonth },
                                     label = {
                                         Text(
-                                            text = "Hanya Ada Aktivitas",
+                                            text = "Ada aktivitas",
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     },
@@ -494,7 +494,7 @@ fun PayrollSummaryScreen(
                             horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
                         ) {
                             PrimaryButton(
-                                text = "Generate Payroll ${Formatters.formatPeriodMonthLabel(selectedMonth)}",
+                                text = "Buat Penggajian ${Formatters.formatPeriodMonthLabel(selectedMonth)}",
                                 onClick = { onGeneratePayroll(selectedMonth) },
                                 enabled = !uiState.isBusy && summary.totals.grossEarningsRp > 0L,
                                 modifier = Modifier
@@ -516,11 +516,11 @@ fun PayrollSummaryScreen(
                 ReShoesResponsiveTable(
                     columns = tableColumns,
                     rows = tableRows,
-                    title = "Tabel Payroll Bulanan",
+                    title = "Rincian Penggajian Bulanan",
                     subtitle = "Ketuk baris teknisi untuk melihat rincian tahapan kerja & upah",
                     footerCells = footerCells,
                     footerTitle = "TOTAL",
-                    emptyTitle = "Belum Ada Data Payroll",
+                    emptyTitle = "Belum Ada Data Penggajian",
                     emptySubtitle = "Belum ditemukan tahapan selesai atau catatan payroll pada periode ${Formatters.formatPeriodMonthLabel(selectedMonth)}.",
                     externalMode = tableViewMode,
                     onExternalModeChange = { tableViewMode = it },
@@ -707,7 +707,10 @@ private fun TechnicianPayrollDetailDialog(
                     )
                 }
                 Spacer(Modifier.width(AppSpacing.Xs))
-                StatusBadge(status = statusDisplayLabel(row.payrollStatus))
+                StatusBadge(
+                    status = row.payrollStatus,
+                    labelOverride = statusDisplayLabel(row.payrollStatus)
+                )
             }
         },
         text = {
@@ -727,7 +730,7 @@ private fun TechnicianPayrollDetailDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         DetailAmountRow("Tahap Selesai", "${row.completedStagesCount} tahap (${row.approvedShoesCount} sepatu)")
-                        DetailAmountRow("Aktif / Rework", "${row.activeStagesCount} aktif • ${row.reworkCount} rework")
+                        DetailAmountRow("Aktif / Perbaikan", "${row.activeStagesCount} aktif • ${row.reworkCount} perbaikan")
                         HorizontalDivider(color = AppColors.DividerSubtle)
                         DetailAmountRow("Upah Dasar", Formatters.formatRupiah(row.grossEarningsRp))
                         DetailAmountRow(
@@ -869,7 +872,7 @@ private fun TechnicianPayrollDetailDialog(
                     onClick = onOpenFinanceDetail,
                     modifier = Modifier.testTag("payroll_detail_open_finance_button")
                 ) {
-                    Text("Kelola Payroll", fontWeight = FontWeight.Bold, color = AppColors.DeepNavy)
+                    Text("Kelola Penggajian", fontWeight = FontWeight.Bold, color = AppColors.DeepNavy)
                 }
             }
         },
@@ -910,10 +913,10 @@ private fun DetailAmountRow(
 private fun statusDisplayLabel(rawStatus: String): String = when (rawStatus) {
     PayrollStatus.PAID.name -> "LUNAS"
     PayrollStatus.PARTIALLY_PAID.name -> "SEBAGIAN"
-    PayrollStatus.APPROVED.name -> "APPROVED"
-    PayrollStatus.REVIEWED.name -> "REVIEWED"
-    PayrollStatus.DRAFT.name -> "DRAFT"
-    "BELUM_GENERATE" -> "BELUM GENERATE"
-    "PROSES" -> "PROSES"
-    else -> "IDLE"
+    PayrollStatus.APPROVED.name -> "DISETUJUI"
+    PayrollStatus.REVIEWED.name -> "DITINJAU"
+    PayrollStatus.DRAFT.name -> "DRAF"
+    "BELUM_GENERATE" -> "BELUM DIBUAT"
+    "PROSES" -> "DIPROSES"
+    else -> "BELUM ADA"
 }

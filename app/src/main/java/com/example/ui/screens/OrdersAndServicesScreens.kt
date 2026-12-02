@@ -1550,7 +1550,7 @@ fun CreateOrderDialog(
                                 }
                             }
                             Text(
-                                text = "Potong Bahan Inventory (Opsional / Otomatis)",
+                                text = "Kurangi stok bahan (opsional/otomatis)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AppColors.TextSecondary
                             )
@@ -2108,7 +2108,7 @@ fun ServicesScreen(
                             }
                             Spacer(Modifier.width(AppSpacing.Xs))
                             SecondaryButton(
-                                text = "Edit",
+                                text = "Ubah",
                                 icon = Icons.Outlined.Edit,
                                 onClick = { editingTemplate = tpl },
                                 modifier = Modifier.testTag("edit_service_${tpl.code}")
@@ -2476,14 +2476,14 @@ private fun EditServiceTemplateDialog(
                                     modifier = Modifier.clickable { stages[idx] = st.copy(requirePhotoBefore = !st.requirePhotoBefore) }
                                 ) {
                                     Checkbox(checked = st.requirePhotoBefore, onCheckedChange = { stages[idx] = st.copy(requirePhotoBefore = it) }, colors = cbColors)
-                                    Text("Before", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
+                                    Text("Sebelum", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.clickable { stages[idx] = st.copy(requirePhotoAfter = !st.requirePhotoAfter) }
                                 ) {
                                     Checkbox(checked = st.requirePhotoAfter, onCheckedChange = { stages[idx] = st.copy(requirePhotoAfter = it) }, colors = cbColors)
-                                    Text("After", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
+                                    Text("Sesudah", style = MaterialTheme.typography.labelSmall, color = AppColors.TextPrimary)
                                 }
                             }
                         }

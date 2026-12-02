@@ -26,7 +26,7 @@ import com.example.data.local.WorkAssignmentEntity
 import com.example.data.local.WorkPhotoEntity
 import com.example.data.remote.WorkshopCloudConstants
 import com.example.data.supabase.SupabaseJson
-import com.example.data.supabase.SupabaseRowMappers
+import com.example.data.supabase.SupabaseEntitySerializer
 import java.util.UUID
 
 /**
@@ -35,7 +35,7 @@ import java.util.UUID
  */
 object OutboxPayloadMappers {
 
-    fun toIso(millis: Long?): String? = SupabaseRowMappers.toIsoTimestamp(millis)
+    fun toIso(millis: Long?): String? = SupabaseEntitySerializer.toIsoTimestamp(millis)
 
     fun newOutboxOperation(
         idempotencyKey: String,
@@ -68,12 +68,12 @@ object OutboxPayloadMappers {
     )
 
     fun customerFromOrderPayload(order: OrderEntity): Map<String, Any?> =
-        SupabaseRowMappers.customerFromOrderToRow(order.toDomain())
+        SupabaseEntitySerializer.customerFromOrderToRow(order.toDomain())
 
     fun orderPayload(
         order: OrderEntity,
         idempotencyKey: String = "ord_${order.id}"
-    ): Map<String, Any?> = SupabaseRowMappers.orderToRow(order.toDomain(), idempotencyKey = idempotencyKey)
+    ): Map<String, Any?> = SupabaseEntitySerializer.orderToRow(order.toDomain(), idempotencyKey = idempotencyKey)
 
     fun orderPaymentPayload(
         legacyId: String,
@@ -101,16 +101,16 @@ object OutboxPayloadMappers {
     )
 
     fun shoePayload(shoe: ShoeEntity): Map<String, Any?> =
-        SupabaseRowMappers.shoeToRow(shoe.toDomain())
+        SupabaseEntitySerializer.shoeToRow(shoe.toDomain())
 
     fun assignmentPayload(a: WorkAssignmentEntity): Map<String, Any?> =
-        SupabaseRowMappers.assignmentToRow(a.toDomain())
+        SupabaseEntitySerializer.assignmentToRow(a.toDomain())
 
     fun orderPhotoPayload(p: OrderPhotoEntity): Map<String, Any?> =
-        SupabaseRowMappers.orderPhotoMetadataToRow(p.toDomain())
+        SupabaseEntitySerializer.orderPhotoMetadataToRow(p.toDomain())
 
     fun workPhotoPayload(p: WorkPhotoEntity): Map<String, Any?> =
-        SupabaseRowMappers.workPhotoMetadataToRow(p.toDomain())
+        SupabaseEntitySerializer.workPhotoMetadataToRow(p.toDomain())
 
     fun qcInspectionPayload(qc: QcInspectionEntity): Map<String, Any?> = linkedMapOf(
         "workshop_id" to WorkshopCloudConstants.WORKSHOP_ID,
@@ -132,19 +132,19 @@ object OutboxPayloadMappers {
     )
 
     fun technicianEarningPayload(e: TechnicianEarningEntity): Map<String, Any?> =
-        SupabaseRowMappers.earningToRow(e.toDomain())
+        SupabaseEntitySerializer.earningToRow(e.toDomain())
 
     fun catalogItemPayload(item: ServiceCatalogItemEntity): Map<String, Any?> =
-        SupabaseRowMappers.catalogItemToRow(item.toDomain())
+        SupabaseEntitySerializer.catalogItemToRow(item.toDomain())
 
     fun inventoryItemPayload(item: InventoryItemEntity): Map<String, Any?> =
-        SupabaseRowMappers.inventoryItemToRow(item.toDomain())
+        SupabaseEntitySerializer.inventoryItemToRow(item.toDomain())
 
     fun inventoryMovementPayload(
         m: InventoryMovementEntity,
         idempotencyKey: String = "inv_mv_${m.id}"
     ): Map<String, Any?> =
-        SupabaseRowMappers.inventoryMovementToRow(m.toDomain(), idempotencyKey = idempotencyKey)
+        SupabaseEntitySerializer.inventoryMovementToRow(m.toDomain(), idempotencyKey = idempotencyKey)
 
     fun operatingExpensePayload(e: OwnerOperatingExpenseEntity): Map<String, Any?> = linkedMapOf(
         "workshop_id" to WorkshopCloudConstants.WORKSHOP_ID,
@@ -215,10 +215,10 @@ object OutboxPayloadMappers {
     )
 
     fun serviceTemplatePayload(t: ServiceTemplateEntity): Map<String, Any?> =
-        SupabaseRowMappers.serviceTemplateToRow(t.toDomain())
+        SupabaseEntitySerializer.serviceTemplateToRow(t.toDomain())
 
     fun technicianPayload(t: TechnicianEntity): Map<String, Any?> =
-        SupabaseRowMappers.technicianToRow(t.toDomain())
+        SupabaseEntitySerializer.technicianToRow(t.toDomain())
 
     fun systemSettingsPayload(s: SystemSettingsEntity): Map<String, Any?> = linkedMapOf(
         "workshop_id" to WorkshopCloudConstants.WORKSHOP_ID,

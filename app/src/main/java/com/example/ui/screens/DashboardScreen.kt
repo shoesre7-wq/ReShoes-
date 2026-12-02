@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -36,7 +36,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Verified
@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import com.example.ui.components.SecondaryButton
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ServiceMixBarChart
 import com.example.ui.theme.AppColors
+import com.example.ui.theme.AppBreakpoints
 import com.example.ui.theme.AppComponentSize
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
@@ -83,6 +85,8 @@ fun DashboardScreen(
 ) {
     val kpis = uiState.kpis
     val shopName = uiState.settings?.shopName ?: "ReShoes Shoecare"
+
+    val isCompactWidth = LocalConfiguration.current.screenWidthDp.dp < AppBreakpoints.CompactStandard
 
     LazyColumn(
         modifier = modifier
@@ -187,7 +191,7 @@ fun DashboardScreen(
                                 .weight(1f)
                                 .testTag("dashboard_account_pin_button")
                         )
-                    }
+                }
                 }
             }
         }
@@ -237,7 +241,7 @@ fun DashboardScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.AccountBalance,
-                                    contentDescription = "Owner Financial Center",
+                                    contentDescription = "Pusat Keuangan Owner",
                                     tint = AppColors.PrimaryHover,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -245,7 +249,7 @@ fun DashboardScreen(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "OWNER FINANCIAL CENTER",
+                                    text = "KEUANGAN OWNER",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AppColors.PrimaryHover,
                                     fontWeight = FontWeight.Bold
@@ -344,13 +348,13 @@ fun DashboardScreen(
                         title = "Order Aktif",
                         value = "${kpis.totalOrders}",
                         subtitle = "${kpis.totalShoes} pasang sepatu",
-                        icon = Icons.Outlined.ReceiptLong,
+                        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                         accentColor = AppColors.PrimaryHover,
                         modifier = Modifier.weight(1f),
                         onClick = if (uiState.isManager) ({ onNavigateRoute("orders") }) else ({ onNavigateRoute("waiting") })
                     )
                     KpiMetricCard(
-                        title = "Waiting List",
+                        title = "Antrean",
                         value = "${kpis.waitingCount}",
                         subtitle = "Siap diklaim teknisi",
                         icon = Icons.Outlined.HourglassTop,
@@ -361,9 +365,9 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KpiMetricCard(
-                        title = "In Progress",
+                        title = "Dikerjakan",
                         value = "${kpis.inProgressCount}",
-                        subtitle = "Rework: ${kpis.reworkCount}",
+                        subtitle = "Perbaikan: ${kpis.reworkCount}",
                         icon = Icons.Outlined.Build,
                         accentColor = AppColors.Warning,
                         modifier = Modifier.weight(1f),
@@ -390,7 +394,7 @@ fun DashboardScreen(
                         onClick = { onNavigateRoute("finance") }
                     )
                     KpiMetricCard(
-                        title = if (uiState.isTechnician) "Belum Dibayar" else "Outstanding",
+                        title = "Belum Dibayar",
                         value = Formatters.formatRupiah(kpis.outstandingPayrollRp),
                         subtitle = "Dibayar: ${Formatters.formatRupiah(kpis.totalPaidRp)}",
                         icon = Icons.Outlined.CheckCircle,
@@ -410,78 +414,76 @@ fun DashboardScreen(
                     subtitle = "Akses cepat modul operasional"
                 )
                 Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickModuleTile(
-                            title = "Orders & QR",
+                val lowStockCount = uiState.lowStockInventoryItems.size
+                DashboardModuleGrid(
+                    modules = listOf(
+                        QuickModuleSpec(
+                            title = "Order & QR",
                             subtitle = "${uiState.activeOrders.size} order",
-                            icon = Icons.Outlined.Assignment,
-                            modifier = Modifier.weight(1f).testTag("hub_orders"),
-                            onClick = { onNavigateRoute("orders") }
-                        )
-                        QuickModuleTile(
+                            icon = Icons.AutoMirrored.Outlined.Assignment,
+                            route = "orders",
+                            testTag = "hub_orders"
+                        ),
+                        QuickModuleSpec(
                             title = "Layanan",
                             subtitle = "${uiState.activeCatalogItems.size} katalog",
                             icon = Icons.Outlined.Layers,
-                            modifier = Modifier.weight(1f).testTag("hub_services"),
-                            onClick = { onNavigateRoute("services") }
-                        )
-                        QuickModuleTile(
+                            route = "services",
+                            testTag = "hub_services"
+                        ),
+                        QuickModuleSpec(
                             title = "Teknisi",
                             subtitle = "${uiState.technicians.size} akun",
                             icon = Icons.Outlined.Groups,
-                            modifier = Modifier.weight(1f).testTag("hub_technicians"),
-                            onClick = { onNavigateRoute("technicians") }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickModuleTile(
+                            route = "technicians",
+                            testTag = "hub_technicians"
+                        ),
+                        QuickModuleSpec(
                             title = "Laporan PDF",
                             subtitle = "7 laporan",
                             icon = Icons.Outlined.PictureAsPdf,
-                            modifier = Modifier.weight(1f).testTag("hub_reports"),
-                            onClick = { onNavigateRoute("reports") }
-                        )
-                        QuickModuleTile(
+                            route = "reports",
+                            testTag = "hub_reports"
+                        ),
+                        QuickModuleSpec(
                             title = "Reset & Arsip",
                             subtitle = "Order bulanan",
                             icon = Icons.Outlined.Archive,
-                            modifier = Modifier.weight(1f).testTag("hub_archive"),
-                            onClick = { onNavigateRoute("archive") }
-                        )
-                        QuickModuleTile(
+                            route = "archive",
+                            testTag = "hub_archive"
+                        ),
+                        QuickModuleSpec(
                             title = "Akun & Audit",
                             subtitle = if (uiState.isOwner) "${uiState.workshopMembers.count { it.active }}/6 akun" else "Sesi Cloud",
                             icon = Icons.Outlined.Tune,
-                            modifier = Modifier.weight(1f).testTag("hub_audit"),
-                            onClick = { onNavigateRoute("audit_profile") }
-                        )
-                    }
-                    val lowStockCount = uiState.lowStockInventoryItems.size
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        QuickModuleTile(
-                            title = "Inventory",
-                            subtitle = if (lowStockCount > 0) "$lowStockCount perlu reorder" else "${uiState.effectiveInventoryItems.size} item stok",
+                            route = "audit_profile",
+                            testTag = "hub_audit"
+                        ),
+                        QuickModuleSpec(
+                            title = "Persediaan",
+                            subtitle = if (lowStockCount > 0) "$lowStockCount perlu restok" else "${uiState.effectiveInventoryItems.size} item stok",
                             icon = Icons.Outlined.Inventory2,
-                            modifier = Modifier.weight(1f).testTag("hub_inventory"),
-                            onClick = { onNavigateRoute("inventory") }
-                        )
-                        QuickModuleTile(
+                            route = "inventory",
+                            testTag = "hub_inventory"
+                        ),
+                        QuickModuleSpec(
                             title = "Printer & WA",
                             subtitle = "${uiState.printerReceiptSettings.paperWidthMm}mm • ${uiState.whatsAppTemplates.size} tpl",
                             icon = Icons.Outlined.Print,
-                            modifier = Modifier.weight(1f).testTag("hub_printer_whatsapp"),
-                            onClick = { onNavigateRoute("pos_printer_whatsapp") }
-                        )
-                        QuickModuleTile(
-                            title = "Tabel Payroll",
+                            route = "pos_printer_whatsapp",
+                            testTag = "hub_printer_whatsapp"
+                        ),
+                        QuickModuleSpec(
+                            title = "Ringkasan Upah",
                             subtitle = "Ringkasan bulanan",
                             icon = Icons.Outlined.TableChart,
-                            modifier = Modifier.weight(1f).testTag("hub_payroll_summary"),
-                            onClick = { onNavigateRoute("payroll_summary") }
+                            route = "payroll_summary",
+                            testTag = "hub_payroll_summary"
                         )
-                    }
-                }
+                    ),
+                    columnCount = if (isCompactWidth) 2 else 3,
+                    onNavigateRoute = onNavigateRoute
+                )
             }
         }
 
@@ -560,6 +562,45 @@ fun DashboardScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private data class QuickModuleSpec(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val route: String,
+    val testTag: String
+)
+
+@Composable
+private fun DashboardModuleGrid(
+    modules: List<QuickModuleSpec>,
+    columnCount: Int,
+    onNavigateRoute: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.Xs)) {
+        modules.chunked(columnCount).forEach { rowModules ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.Xs)
+            ) {
+                rowModules.forEach { module ->
+                    QuickModuleTile(
+                        title = module.title,
+                        subtitle = module.subtitle,
+                        icon = module.icon,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag(module.testTag),
+                        onClick = { onNavigateRoute(module.route) }
+                    )
+                }
+                repeat(columnCount - rowModules.size) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }

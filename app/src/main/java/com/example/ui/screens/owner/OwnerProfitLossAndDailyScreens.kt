@@ -110,7 +110,7 @@ internal fun OwnerProfitLossTab(
         item {
             ReShoesCard(contentPadding = PaddingValues(14.dp)) {
                 SectionHeader(
-                    title = "Laporan Laba Rugi (Profit & Loss)",
+                    title = "Laporan Laba Rugi",
                     subtitle = "Akrual • ${analytics.window.label}"
                 )
                 Spacer(Modifier.height(10.dp))
@@ -154,7 +154,7 @@ internal fun OwnerProfitLossTab(
                 Spacer(Modifier.height(8.dp))
                 PnlSectionLabel("B. BIAYA LANGSUNG (COGS / DIRECT COSTS)")
                 PnlRowItem("Biaya Bahan Langsung", c.directMaterialCostRp, p.directMaterialCostRp, viewMode == "COMPARE")
-                PnlRowItem("Upah Teknisi (QC Approved)", c.approvedTechnicianWagesRp, p.approvedTechnicianWagesRp, viewMode == "COMPARE")
+                PnlRowItem("Upah Teknisi (QC disetujui)", c.approvedTechnicianWagesRp, p.approvedTechnicianWagesRp, viewMode == "COMPARE")
                 PnlSubtotalRow(
                     label = "CONTRIBUTION PROFIT (${FinancialCalculationEngine.formatPercentOrNa(c.contributionMarginPct)})",
                     currentRp = c.contributionProfitRp,
@@ -300,12 +300,12 @@ internal fun OwnerProfitLossTab(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Rev ${Formatters.formatRupiah(snap.recognizedRevenueRp)} • Contrib ${Formatters.formatRupiah(snap.contributionProfitRp)} • OPEX ${Formatters.formatRupiah(snap.totalOpexRp)}",
+                                    text = "Pendapatan ${Formatters.formatRupiah(snap.recognizedRevenueRp)} • Kontribusi ${Formatters.formatRupiah(snap.contributionProfitRp)} • OPEX ${Formatters.formatRupiah(snap.totalOpexRp)}",
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                     color = AppColors.TextSecondary
                                 )
                                 Text(
-                                    text = "Operating Profit: ${Formatters.formatRupiah(snap.operatingProfitRp)} • Laba Bersih: ${Formatters.formatRupiah(snap.netProfitRp)}",
+                                    text = "Laba Operasional: ${Formatters.formatRupiah(snap.operatingProfitRp)} • Laba Bersih: ${Formatters.formatRupiah(snap.netProfitRp)}",
                                     style = MaterialTheme.typography.labelMedium.tabular(),
                                     color = if (snap.netProfitRp >= 0L) AppColors.Success else AppColors.Error,
                                     fontWeight = FontWeight.SemiBold

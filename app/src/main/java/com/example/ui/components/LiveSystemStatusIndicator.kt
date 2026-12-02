@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.localfirst.LocalFirstSyncSummary
 import com.example.data.remote.CloudSyncState
 import com.example.data.remote.OrderSyncCacheState
 import com.example.data.remote.SyncStage
@@ -82,7 +83,7 @@ data class LiveSystemHealthSnapshot(
 /**
  * Pure evaluator computing whether every core ReShoes operational system is simultaneously active.
  * Never fabricates status: strictly derives from live network, auth, cloud sync, Supabase,
- * operational catalogs, and photo queue states.
+ * operational catalogs, photo queue, and local outbox states.
  */
 fun evaluateLiveSystemHealth(
     cloudSyncState: CloudSyncState,
@@ -93,7 +94,8 @@ fun evaluateLiveSystemHealth(
     hasServiceTemplates: Boolean,
     hasCatalogItems: Boolean,
     hasInventoryItems: Boolean,
-    totalFailedPhotos: Int
+    totalFailedPhotos: Int,
+    localFirstSyncSummary: LocalFirstSyncSummary
 ): LiveSystemHealthSnapshot {
     val networkActive = cloudSyncState.isOnline
 
@@ -113,6 +115,22 @@ fun evaluateLiveSystemHealth(
     val operationsActive = hasServiceTemplates && hasCatalogItems && hasInventoryItems
 
     val storageActive = totalFailedPhotos == 0
+    val localFirstActive = localFirstSyncSummary.totalUnsyncedCount == 0
+    val localFirstDetail = buildList {
+        if (localFirstSyncSummary.pendingCount > 0) {
+            add("${localFirstSyncSummary.pendingCount} menunggu sinkronisasi")
+        }
+        if (localFirstSyncSummary.syncingCount > 0) {
+            add("${localFirstSyncSummary.syncingCount} sedang dikirim")
+        }
+        if (localFirstSyncSummary.failedCount > 0) {
+            add("${localFirstSyncSummary.failedCount} gagal")
+        }
+        if (localFirstSyncSummary.conflictCount > 0) {
+            add("${localFirstSyncSummary.conflictCount} konflik perlu ditinjau")
+        }
+        if (isEmpty()) add("Tidak ada perubahan lokal yang tertunda")
+    }.joinToString(" • ")
 
     val supabaseDetail = when {
         !supabaseStatus.isConfigured -> supabaseStatus.configMessage.ifBlank {
@@ -180,6 +198,12 @@ fun evaluateLiveSystemHealth(
                     "$totalFailedPhotos foto gagal diunggah"
                 },
                 isActive = storageActive
+            ),
+            SystemModuleHealth(
+                id = "local_first",
+                title = "Data Lokal & Antrean Sinkronisasi",
+                detail = localFirstDetail,
+                isActive = localFirstActive
             )
         )
     )
@@ -314,8 +338,12 @@ fun LiveSystemStatusBadge(
 fun LiveSystemHealthDialog(
     snapshot: LiveSystemHealthSnapshot,
     totalFailedPhotos: Int,
+    localFirstSyncSummary: LocalFirstSyncSummary,
     onReconnectSupabase: () -> Unit,
     onRetryFailedPhotos: () -> Unit,
+    onRetryFailedOutbox: () -> Unit,
+    onResolveConflictKeepLocal: (String) -> Unit,
+    onResolveConflictAcceptServer: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val isLive = snapshot.allSystemsLive
@@ -436,6 +464,72 @@ fun LiveSystemHealthDialog(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(text = "Coba Ulang Upload ($totalFailedPhotos Foto)")
+                    }
+                }
+
+                if (localFirstSyncSummary.failedCount > 0) {
+                    OutlinedButton(
+                        onClick = {
+                            onRetryFailedOutbox()
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = AppSpacing.Xs)
+                            .testTag("dialog_retry_failed_outbox_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = "Coba Ulang ${localFirstSyncSummary.failedCount} Antrean")
+                    }
+                }
+
+                if (localFirstSyncSummary.conflictItems.isNotEmpty()) {
+                    Text(
+                        text = "Pilih versi yang dipertahankan untuk tiap konflik:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AppColors.TextPrimary,
+                        modifier = Modifier.padding(top = AppSpacing.Xs)
+                    )
+                    localFirstSyncSummary.conflictItems.forEach { operation ->
+                        Surface(
+                            color = AppColors.SurfaceSecondary,
+                            shape = RoundedCornerShape(AppRadius.Md),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("outbox_conflict_${operation.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = AppSpacing.Sm, vertical = AppSpacing.Xs)
+                            ) {
+                                Text(
+                                    text = "${operation.tableName}: ${operation.recordLegacyId}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AppColors.TextPrimary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = { onResolveConflictKeepLocal(operation.id) },
+                                        modifier = Modifier.testTag("outbox_conflict_keep_local_${operation.id}")
+                                    ) {
+                                        Text("Pertahankan lokal")
+                                    }
+                                    TextButton(
+                                        onClick = { onResolveConflictAcceptServer(operation.id) },
+                                        modifier = Modifier.testTag("outbox_conflict_accept_server_${operation.id}")
+                                    ) {
+                                        Text("Gunakan server")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

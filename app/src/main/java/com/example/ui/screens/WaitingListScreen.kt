@@ -122,7 +122,7 @@ fun WaitingListScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             // ReShoes Deep Navy Header + View Mode Toggle (Card-List / Horizontal Table)
             ReShoesTopBar(
-                title = "Waiting List Produksi",
+                title = "Antrean Produksi",
                 subtitle = "${waitingItems.size} tahapan siap diklaim • Maks $maxActiveCap tugas/teknisi",
                 trailing = {
                     ResponsiveViewModeToggle(
@@ -168,8 +168,8 @@ fun WaitingListScreen(
                 if (waitingItems.isEmpty()) {
                     item {
                         EmptyStateCard(
-                            title = "Waiting List Kosong",
-                            subtitle = "Buat order sepatu baru dari Dashboard atau selesaikan tahap sebelumnya untuk membuka antrean tahap berikutnya.",
+                            title = "Antrean Kosong",
+                            subtitle = "Buat order baru atau selesaikan tahap sebelumnya untuk membuka antrean berikutnya.",
                             icon = Icons.Outlined.HourglassEmpty
                         )
                     }
