@@ -108,9 +108,19 @@ class SupabaseRestClient(
     private val retryBaseDelayMs: Long = 350L
 ) {
     private val tableNameRegex = Regex("^[a-z][a-z0-9_]{1,62}$")
+    private val functionNameRegex = Regex("^[a-z][a-z0-9_]{1,62}$")
 
     private fun validateTable(table: String) {
         require(tableNameRegex.matches(table)) { "Invalid Supabase table name: $table" }
+    }
+
+    private fun buildRpcUrl(functionName: String): String {
+        require(functionNameRegex.matches(functionName)) {
+            "Invalid Supabase RPC function name: $functionName"
+        }
+        val parsed = "${config.restBaseUrl}/rpc/$functionName".toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid Supabase RPC URL for $functionName")
+        return parsed.toString()
     }
 
     private suspend fun buildHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> {
@@ -185,6 +195,24 @@ class SupabaseRestClient(
         ) { raw ->
             SupabaseJson.parseArray(raw)
         }
+    }
+
+    suspend fun callRpc(
+        functionName: String,
+        arguments: Map<String, Any?> = emptyMap(),
+        moduleName: String = "PRODUCTION_QUEUE",
+        userRole: String = "UNKNOWN"
+    ): SupabaseApiResult<Any?> = executeWithRetry(
+        method = "POST",
+        url = buildRpcUrl(functionName),
+        extraHeaders = mapOf("Prefer" to "return=representation"),
+        jsonBody = SupabaseJson.encode(arguments),
+        moduleName = moduleName,
+        operationType = "RPC:$functionName",
+        userRole = userRole,
+        slaTargetMs = SupabaseSlaTargets.READ_WRITE_UPDATE_MS
+    ) { raw ->
+        SupabaseJson.parse(raw)
     }
 
     /**

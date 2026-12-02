@@ -131,7 +131,6 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.supabase.postgrest)
-  implementation(libs.supabase.auth)
   implementation(libs.supabase.realtime)
   implementation(libs.ktor.client.okhttp)
   // implementation(libs.play.services.location)

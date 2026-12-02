@@ -63,18 +63,18 @@ class SupabaseRepositoryGateway(
     val config: SupabaseConfig = SupabaseConfig.fromBuildConfig(),
     val restClient: SupabaseRestClient = SupabaseRestClient(
         config = config,
-        accessTokenProvider = { SupabaseClient.authOrNull?.currentAccessTokenOrNull() }
+        accessTokenProvider = { SupabaseClient.currentFirebaseIdToken() }
     ),
     val realtimeClient: SupabaseRealtimeClient = SupabaseRealtimeClient(
         config = config,
-        accessTokenProvider = { SupabaseClient.authOrNull?.currentAccessTokenOrNull() }
+        accessTokenProvider = { SupabaseClient.currentFirebaseIdToken() }
     )
 ) {
     private val pendingDao: PendingSyncDao get() = localDb.pendingSyncDao()
     val migrationEngine = SupabaseBackupAndMigrationEngine(localDb, restClient)
     private val flushMutex = Mutex()
 
-    /** Singleton `supabase-kt` SDK client (Auth, Postgrest, Realtime) shared app-wide. */
+    /** Singleton `supabase-kt` SDK client (Postgrest, Realtime) shared app-wide. */
     val sdkClient: io.github.jan.supabase.SupabaseClient?
         get() = SupabaseClient.getOrNull(config)
 

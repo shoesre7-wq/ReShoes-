@@ -308,7 +308,7 @@ interface ReShoesDao {
         InventoryMovementEntity::class,
         PendingSyncOperationEntity::class
     ],
-    version = 7,
+    version = 9,
     exportSchema = false
 )
 abstract class ReShoesDatabase : RoomDatabase() {
@@ -714,6 +714,23 @@ abstract class ReShoesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE work_assignments ADD COLUMN stageQueueNumber INTEGER")
+                db.execSQL("ALTER TABLE work_assignments ADD COLUMN queueEligibleAtMillis INTEGER")
+                db.execSQL("ALTER TABLE work_assignments ADD COLUMN queueBlocksFollowing INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE work_assignments ADD COLUMN claimedAtMillis INTEGER")
+                db.execSQL("ALTER TABLE work_assignments ADD COLUMN workResult TEXT")
+            }
+        }
+
+        val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE orders ADD COLUMN globalQueueNumber INTEGER")
+                db.execSQL("ALTER TABLE orders ADD COLUMN queueReceivedAtMillis INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): ReShoesDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -727,7 +744,9 @@ abstract class ReShoesDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { INSTANCE = it }

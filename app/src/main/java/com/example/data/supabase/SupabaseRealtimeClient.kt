@@ -82,6 +82,8 @@ class SupabaseRealtimeClient(
             "orders",
             "shoes",
             "work_assignments",
+            "qc_inspections",
+            "stage_progress_history",
             "inventory_items",
             "inventory_movements",
             "service_catalog_items",

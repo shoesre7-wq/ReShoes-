@@ -125,7 +125,9 @@ data class OrderEntity(
     val paymentStatus: String = "UNPAID",
     val paymentMethod: String? = null,
     val orderSource: String = "POS_COUNTER",
-    val recognizedAtMillis: Long? = null
+    val recognizedAtMillis: Long? = null,
+    val globalQueueNumber: Long? = null,
+    val queueReceivedAtMillis: Long? = null
 ) {
     fun toDomain(): Order = Order(
         id = id,
@@ -150,7 +152,9 @@ data class OrderEntity(
         paymentStatus = paymentStatus,
         paymentMethod = paymentMethod,
         orderSource = orderSource,
-        recognizedAtMillis = recognizedAtMillis
+        recognizedAtMillis = recognizedAtMillis,
+        globalQueueNumber = globalQueueNumber,
+        queueReceivedAtMillis = queueReceivedAtMillis
     )
 }
 
@@ -251,7 +255,12 @@ data class WorkAssignmentEntity(
     val startedAtMillis: Long?,
     val completedAtMillis: Long?,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val stageQueueNumber: Long? = null,
+    val queueEligibleAtMillis: Long? = null,
+    val queueBlocksFollowing: Boolean = false,
+    val claimedAtMillis: Long? = null,
+    val workResult: String? = null
 ) {
     fun toDomain(): WorkAssignment = WorkAssignment(
         id = id,
@@ -286,7 +295,12 @@ data class WorkAssignmentEntity(
         startedAtMillis = startedAtMillis,
         completedAtMillis = completedAtMillis,
         createdAt = createdAt,
-        updatedAt = updatedAt
+        updatedAt = updatedAt,
+        stageQueueNumber = stageQueueNumber,
+        queueEligibleAtMillis = queueEligibleAtMillis,
+        queueBlocksFollowing = queueBlocksFollowing,
+        claimedAtMillis = claimedAtMillis,
+        workResult = workResult
     )
 }
 

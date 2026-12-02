@@ -1,11 +1,9 @@
 package com.example.data.supabase
 
 import com.example.BuildConfig
+import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.tasks.await
 import io.github.jan.supabase.SupabaseClient as JanSupabaseClient
-import io.github.jan.supabase.auth.Auth
-import io.github.jan.supabase.auth.MemoryCodeVerifierCache
-import io.github.jan.supabase.auth.MemorySessionManager
-import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
@@ -18,7 +16,8 @@ import io.github.jan.supabase.realtime.realtime
  * - Membaca `BuildConfig.SUPABASE_URL` dan `BuildConfig.SUPABASE_ANON_KEY` secara aman
  *   (terinjeksi melalui AI Studio Secrets / Secrets Gradle Plugin, tanpa hardcoded key).
  * - Memvalidasi URL (HTTPS, anti-SSRF) dan menolak kunci `service_role` / `sb_secret_`.
- * - Menginstal modul [Postgrest], [Auth], dan [Realtime] agar siap dipakai di seluruh lapisan aplikasi.
+ * - Uses Firebase ID tokens for Supabase third-party auth; Supabase Auth sessions are not used.
+ * - Installs [Postgrest] and [Realtime] for database access and synchronization.
  */
 object SupabaseClient {
 
@@ -44,7 +43,7 @@ object SupabaseClient {
         get() = config.isConfigured
 
     /**
-     * Instance singleton [JanSupabaseClient] dengan modul [Auth], [Postgrest], dan [Realtime].
+     * Instance singleton [JanSupabaseClient] dengan modul [Postgrest] dan [Realtime].
      *
      * Melempar [IllegalStateException] yang informatif apabila dipanggil sebelum
      * `SUPABASE_URL` dan `SUPABASE_ANON_KEY` diisi secara valid di Secrets.
@@ -55,10 +54,6 @@ object SupabaseClient {
             "SupabaseClient belum siap: ${config.validation.reason}"
         )
 
-    /** Modul Auth untuk autentikasi dan manajemen sesi Supabase. */
-    val auth: Auth
-        get() = client.auth
-
     /** Modul PostgREST untuk operasi CRUD database PostgreSQL. */
     val postgrest: Postgrest
         get() = client.postgrest
@@ -67,10 +62,6 @@ object SupabaseClient {
     val realtime: Realtime
         get() = client.realtime
 
-    /** Akses aman modul [Auth] tanpa exception jika Secrets belum dikonfigurasi. */
-    val authOrNull: Auth?
-        get() = getOrNull()?.auth
-
     /** Akses aman modul [Postgrest] tanpa exception jika Secrets belum dikonfigurasi. */
     val postgrestOrNull: Postgrest?
         get() = getOrNull()?.postgrest
@@ -78,6 +69,15 @@ object SupabaseClient {
     /** Akses aman modul [Realtime] tanpa exception jika Secrets belum dikonfigurasi. */
     val realtimeOrNull: Realtime?
         get() = getOrNull()?.realtime
+
+    /**
+     * Returns the current Firebase ID token used by Supabase's Firebase third-party auth.
+     * This never falls back to a Supabase user token or the anon key as a user identity.
+     */
+    suspend fun currentFirebaseIdToken(): String? {
+        val user = FirebaseAuth.getInstance().currentUser ?: return null
+        return user.getIdToken(false).await().token
+    }
 
     /**
      * Mengembalikan instance singleton [JanSupabaseClient] apabila [customConfig] valid,
@@ -108,7 +108,7 @@ object SupabaseClient {
                 supabaseUrl = url,
                 supabaseKey = key
             ) {
-                install(Auth)
+                accessToken = { currentFirebaseIdToken() }
                 install(Postgrest)
                 install(Realtime)
             }
@@ -118,10 +118,7 @@ object SupabaseClient {
                 supabaseUrl = url,
                 supabaseKey = key
             ) {
-                install(Auth) {
-                    sessionManager = MemorySessionManager()
-                    codeVerifierCache = MemoryCodeVerifierCache()
-                }
+                accessToken = { currentFirebaseIdToken() }
                 install(Postgrest)
                 install(Realtime)
             }

@@ -86,6 +86,12 @@ fun WaitingListScreen(
         uiState.activeAssignments
             .filter { it.status == AssignmentStatus.WAITING.name }
             .filter { selectedService == "ALL" || it.serviceCode == selectedService }
+            .sortedWith(
+                compareBy<WorkAssignment> { it.serviceCode }
+                    .thenBy { it.stageCode }
+                    .thenBy { it.stageQueueNumber ?: Long.MAX_VALUE }
+                    .thenBy { it.queueEligibleAtMillis ?: it.createdAt }
+            )
     }
     val ordersById = remember(uiState.orders) { uiState.orders.associateBy { it.id } }
     val shoesById = remember(uiState.shoes) { uiState.shoes.associateBy { it.id } }
@@ -179,6 +185,7 @@ fun WaitingListScreen(
                             listOf(
                                 ResponsiveTableColumn("code", "Order & Sepatu", 126.dp),
                                 ResponsiveTableColumn("customer", "Pelanggan", 112.dp),
+                                ResponsiveTableColumn("queue", "Antrean", 74.dp),
                                 ResponsiveTableColumn("stage", "Layanan & Tahap", 156.dp),
                                 ResponsiveTableColumn("status", "Status", 96.dp),
                                 ResponsiveTableColumn("est", "Durasi", 68.dp, alignEnd = true),
@@ -206,6 +213,11 @@ fun WaitingListScreen(
                                                 if (brand != null) append("\n$brand")
                                             },
                                             AppColors.TextPrimary
+                                        ),
+                                        ResponsiveTableCell(
+                                            item.stageQueueNumber?.let { "#$it" } ?: "Belum sync",
+                                            if (item.stageQueueNumber != null) AppColors.PrimaryHover else AppColors.TextMuted,
+                                            bold = item.stageQueueNumber != null
                                         ),
                                         ResponsiveTableCell("${item.serviceName}\nT${item.stageOrder}: ${item.stageName}", AppColors.TextSecondary),
                                         ResponsiveTableCell(item.status, isStatusBadge = true),
@@ -448,6 +460,12 @@ private fun WaitingAssignmentCard(
                     color = AppColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = assignment.stageQueueNumber?.let { "Posisi antrean tahap: #$it" }
+                        ?: "Nomor antrean menunggu sinkronisasi server",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (assignment.stageQueueNumber != null) AppColors.PrimaryHover else AppColors.TextMuted
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(

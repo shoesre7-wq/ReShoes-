@@ -332,7 +332,13 @@ object SupabaseEntitySerializer {
         "completed_at" to toIsoTimestamp(asg.completedAtMillis),
         "created_at" to toIsoTimestamp(asg.createdAt),
         "updated_at" to toIsoTimestamp(asg.updatedAt)
-    )
+    ).apply {
+        asg.stageQueueNumber?.let { put("stage_queue_number", it) }
+        asg.queueEligibleAtMillis?.let { put("queue_eligible_at", toIsoTimestamp(it)) }
+        if (asg.queueBlocksFollowing) put("queue_blocks_following", true)
+        asg.claimedAtMillis?.let { put("claimed_at", toIsoTimestamp(it)) }
+        asg.workResult?.let { put("work_result", it) }
+    }
 
     /**
      * Phase 9 Image Storage Protection: Preserves Google Drive Owner File IDs & Firebase Storage URLs verbatim.

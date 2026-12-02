@@ -207,7 +207,9 @@ data class Order(
     val paymentStatus: String = OrderPaymentStatus.UNPAID.name,
     val paymentMethod: String? = null,
     val orderSource: String = OrderSource.POS_COUNTER.name,
-    val recognizedAtMillis: Long? = null
+    val recognizedAtMillis: Long? = null,
+    val globalQueueNumber: Long? = null,
+    val queueReceivedAtMillis: Long? = null
 ) {
     val outstandingBillRp: Long get() = (totalBillRp - amountPaidRp).coerceAtLeast(0L)
 }
@@ -277,7 +279,12 @@ data class WorkAssignment(
     val startedAtMillis: Long? = null,
     val completedAtMillis: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val stageQueueNumber: Long? = null,
+    val queueEligibleAtMillis: Long? = null,
+    val queueBlocksFollowing: Boolean = false,
+    val claimedAtMillis: Long? = null,
+    val workResult: String? = null
 )
 
 data class WorkPhoto(

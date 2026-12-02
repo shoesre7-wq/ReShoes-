@@ -10,7 +10,6 @@ import com.example.data.supabase.SupabaseConfig
 import com.example.data.supabase.SupabaseGatewayStatus
 import com.example.data.supabase.SupabaseRealtimeConnectionState
 import com.example.ui.components.evaluateLiveSystemHealth
-import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.realtime.realtime
 import org.junit.Assert.assertEquals
@@ -30,7 +29,7 @@ class LiveSystemHealthAndSupabaseClientTest {
     }
 
     @Test
-    fun supabaseClient_initializesPostgrestAuthAndRealtimeModules_whenConfigValid() {
+    fun supabaseClient_initializesPostgrestAndRealtimeModules_whenConfigValid() {
         val validConfig = SupabaseConfig(
             baseUrl = "https://exampleproject.supabase.co",
             anonKey = "sb_publishable_test_key_1234567890"
@@ -40,8 +39,8 @@ class LiveSystemHealthAndSupabaseClientTest {
         assertNotNull("Expected initialized SupabaseClient for valid config", sdkClient)
         assertSame("Expected singleton instance reuse for same config", sdkClient, SupabaseClient.getOrNull(validConfig))
 
-        // Verify Auth, Postgrest, and Realtime plugins are installed and accessible
-        assertNotNull(sdkClient!!.auth)
+        // Firebase provides the user JWT; the SDK installs only database and realtime modules.
+        assertNotNull(sdkClient!!)
         assertNotNull(sdkClient.postgrest)
         assertNotNull(sdkClient.realtime)
 
@@ -70,7 +69,6 @@ class LiveSystemHealthAndSupabaseClientTest {
         assertNull(SupabaseClient.getOrNull(secretKeyConfig))
 
         if (!SupabaseClient.isConfigured) {
-            assertNull(SupabaseClient.authOrNull)
             assertNull(SupabaseClient.postgrestOrNull)
             assertNull(SupabaseClient.realtimeOrNull)
         }

@@ -214,6 +214,48 @@ class SupabaseMigrationAndSyncTest {
     }
 
     @Test
+    fun restClient_callRpc_sendsFirebaseBearerAndParsesAuthoritativeQueueRecord() = runBlocking {
+        var capturedUrl = ""
+        var capturedBody = ""
+        val client = SupabaseRestClient(
+            config = validTestConfig,
+            transport = object : SupabaseHttpTransport {
+                override suspend fun execute(
+                    method: String,
+                    url: String,
+                    headers: Map<String, String>,
+                    jsonBody: String?
+                ): SupabaseHttpResponse {
+                    assertEquals("POST", method)
+                    assertEquals("Bearer firebase-test-token", headers["Authorization"])
+                    capturedUrl = url
+                    capturedBody = jsonBody.orEmpty()
+                    return SupabaseHttpResponse(200, """{"legacy_id":"asg_1","status":"CLAIMED"}""")
+                }
+            },
+            accessTokenProvider = { "firebase-test-token" },
+            maxRetries = 0
+        )
+
+        val result = client.callRpc(
+            functionName = "claim_work_assignment",
+            arguments = mapOf(
+                "p_assignment_legacy_id" to "asg_1",
+                "p_technician_legacy_id" to "tech_1",
+                "p_idempotency_key" to "11111111-1111-4111-8111-111111111111"
+            )
+        )
+
+        assertTrue(result is SupabaseApiResult.Success)
+        assertTrue(capturedUrl.endsWith("/rpc/claim_work_assignment"))
+        assertTrue(capturedBody.contains("p_assignment_legacy_id"))
+        assertTrue(capturedBody.contains("tech_1"))
+        val record = (result as SupabaseApiResult.Success).data as Map<*, *>
+        assertEquals("asg_1", record["legacy_id"])
+        assertEquals("CLAIMED", record["status"])
+    }
+
+    @Test
     fun serializer_preservesGoogleDriveImageMetadataAndIdempotencyKeys() {
         val orderPhoto = OrderPhoto(
             id = "oph_99",

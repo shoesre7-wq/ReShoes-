@@ -678,8 +678,8 @@ private fun AuthenticatedReShoesWorkspace(
                                 onUploadPhoto = { assignment, type, preparedPhoto, caption ->
                                     viewModel.uploadWorkPhoto(assignment, type, preparedPhoto, caption)
                                 },
-                                onSubmitToQc = { assignment, notes, onDone ->
-                                    viewModel.submitToQc(assignment, notes, onDone)
+                                onSubmitToQc = { assignment, workResult, notes, onDone ->
+                                    viewModel.submitToQc(assignment, workResult, notes, onDone)
                                 },
                                 onReassignTask = { assignment, newTech, reason ->
                                     viewModel.reassignAssignment(assignment, newTech, reason)

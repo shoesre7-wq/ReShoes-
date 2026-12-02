@@ -83,6 +83,7 @@ import com.example.data.remote.WorkPhotoUploadTask
 import com.example.data.remote.WorkshopInvite
 import com.example.data.remote.WorkshopMember
 import com.example.data.remote.isSessionExpiredError
+import com.example.data.localfirst.CloudApplyOutcome
 import com.example.data.localfirst.CloudToLocalSyncEngine
 import com.example.data.localfirst.LocalFirstCatalogAndManagementRepository
 import com.example.data.localfirst.LocalFirstOperationalRepository
@@ -93,7 +94,9 @@ import com.example.data.localfirst.evaluateLocalSyncSummary
 import com.example.data.supabase.LocalDatabaseBackupSnapshot
 import com.example.data.supabase.SupabaseDataValidationReport
 import com.example.data.supabase.SupabaseGatewayStatus
+import com.example.data.supabase.SupabaseApiResult
 import com.example.data.supabase.SupabaseMigrationBatchReport
+import com.example.data.supabase.SupabaseProductionQueueRepository
 import com.example.data.supabase.SupabaseReconnectResult
 import com.example.data.supabase.SupabaseRepositoryGateway
 import com.example.domain.AiNarrativeUiState
@@ -358,6 +361,7 @@ class ReShoesViewModel(
     private val monthlyBatchResetUtility = MonthlyOrderBatchResetUtility(cloudRepo, orderMaintenance)
     private val payrollSummaryRepo = FirestorePayrollSummaryRepository(cloudRepo)
     private val supabaseGateway = SupabaseRepositoryGateway(localDb = cloudRepo.localDb)
+    private val productionQueueRepo = SupabaseProductionQueueRepository(supabaseGateway)
     private val localOpsRepo = LocalFirstOperationalRepository(cloudRepo.localDb)
     private val localCatalogMgmtRepo = LocalFirstCatalogAndManagementRepository(cloudRepo.localDb)
     private val cloudToLocalSyncEngine = CloudToLocalSyncEngine(cloudRepo.localDb)
@@ -380,10 +384,12 @@ class ReShoesViewModel(
 
     private var aiAnalysisJob: Job? = null
     private var membershipJob: Job? = null
+    private var supabaseMembershipLinkJob: Job? = null
     private var ownerAccountJobs = mutableListOf<Job>()
     private var currentActiveRoute: String = "dashboard"
     private var lastLocalSaveDurationMs: Long? = null
     private var lastLocalSaveAtMillis: Long? = null
+    private var supabaseLinkedUid: String? = null
     private val idempotencyGuard = MutationIdempotencyGuard(cooldownWindowMs = 2_000L)
 
     private val _uiState = MutableStateFlow(ReShoesUiState())
@@ -527,6 +533,7 @@ class ReShoesViewModel(
                 }
                 if (online) {
                     val snap = _uiState.value
+                    snap.activeMember?.let(::ensureSupabaseMembershipLinked)
                     imageStorageManager.resumeWaitingSyncOnReconnect(snap.orderPhotos, snap.photos)
                     OutboxSyncScheduler.enqueueImmediateSync(appContext)
                     supabaseGateway.flushPendingQueue(isOnline = true)
@@ -558,10 +565,7 @@ class ReShoesViewModel(
                                 authErrorMessage = null
                             )
                         }
-                        supabaseGateway.startRealtimeIfConfigured(
-                            scope = viewModelScope,
-                            userRole = member.role
-                        )
+                        ensureSupabaseMembershipLinked(member)
                         orderStatusSyncRepo.startRealtimeOrderSync(
                             member = member,
                             scope = viewModelScope
@@ -601,6 +605,7 @@ class ReShoesViewModel(
                         }
                     }
                     is CloudMembershipState.Deactivated -> {
+                        supabaseLinkedUid = null
                         orderStatusSyncRepo.stopRealtimeOrderSync()
                         cloudRepo.stopRealtimeSync()
                         detachOwnerAccountListeners()
@@ -614,6 +619,7 @@ class ReShoesViewModel(
                         }
                     }
                     is CloudMembershipState.Uninvited -> {
+                        supabaseLinkedUid = null
                         orderStatusSyncRepo.stopRealtimeOrderSync()
                         cloudRepo.stopRealtimeSync()
                         detachOwnerAccountListeners()
@@ -893,6 +899,146 @@ class ReShoesViewModel(
                 val msg = err.localizedMessage ?: "Gagal menyimpan perubahan di perangkat"
                 _uiState.update { it.copy(errorMessage = msg) }
                 _snackbar.tryEmit(msg)
+            }
+        }
+    }
+
+    private fun ensureSupabaseMembershipLinked(member: WorkshopMember) {
+        if (!supabaseGateway.config.isConfigured ||
+            !_uiState.value.cloudSyncState.isOnline ||
+            supabaseLinkedUid == currentUser.uid ||
+            supabaseMembershipLinkJob?.isActive == true
+        ) return
+
+        supabaseMembershipLinkJob = viewModelScope.launch {
+            try {
+                if (!currentUser.isEmailVerified) {
+                    throw SecurityException("Email Firebase harus terverifikasi untuk mengaktifkan antrean Supabase.")
+                }
+                when (val result = productionQueueRepo.linkCurrentMembership()) {
+                    is SupabaseApiResult.Success -> {
+                        supabaseLinkedUid = currentUser.uid
+                        when (val snapshot = productionQueueRepo.fetchActiveAssignments(member.role)) {
+                            is SupabaseApiResult.Success -> snapshot.data.forEach { row ->
+                                cloudToLocalSyncEngine.applyRealtimeEvent(
+                                    com.example.data.supabase.SupabaseRealtimeEvent(
+                                        table = "work_assignments",
+                                        eventType = "UPDATE",
+                                        newRecord = row,
+                                        oldRecord = null,
+                                        commitTimestamp = row["updated_at"]?.toString()
+                                    )
+                                )
+                            }
+                            is SupabaseApiResult.Conflict -> throw IllegalStateException(snapshot.message)
+                            is SupabaseApiResult.PermissionDenied -> throw SecurityException(snapshot.message)
+                            is SupabaseApiResult.Failure -> throw IllegalStateException(snapshot.message)
+                        }
+                        supabaseGateway.startRealtimeIfConfigured(
+                            scope = viewModelScope,
+                            userRole = member.role
+                        )
+                    }
+                    is SupabaseApiResult.Conflict -> throw IllegalStateException(result.message)
+                    is SupabaseApiResult.PermissionDenied -> throw SecurityException(result.message)
+                    is SupabaseApiResult.Failure -> throw IllegalStateException(result.message)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = error.localizedMessage ?: "Gagal menghubungkan akun ke antrean Supabase."
+                _uiState.update { it.copy(errorMessage = message) }
+                _snackbar.tryEmit(message)
+            }
+        }
+    }
+
+    private fun launchProductionQueueAction(
+        mutationKey: String,
+        successMessage: String,
+        onSuccess: () -> Unit = {},
+        action: suspend () -> SupabaseApiResult<Any?>
+    ) {
+        if (!supabaseGateway.config.isConfigured) {
+        _snackbar.tryEmit("Antrean produksi server belum dikonfigurasi pada perangkat ini.")
+        return
+        }
+        if (!_uiState.value.cloudSyncState.isOnline) {
+        _snackbar.tryEmit("Aksi antrean memerlukan koneksi. Data lokal tetap tersedia, tetapi status server belum diubah.")
+        return
+        }
+        if (_uiState.value.activeMember == null) {
+        _snackbar.tryEmit("Keanggotaan workshop aktif diperlukan untuk mengubah antrean.")
+        return
+        }
+        if (!idempotencyGuard.tryAcquire(mutationKey)) return
+
+        viewModelScope.launch {
+        _uiState.update {
+            it.copy(
+                errorMessage = null,
+                inFlightMutations = it.inFlightMutations + mutationKey
+            )
+            }
+        var succeeded = false
+        try {
+            if (!currentUser.isEmailVerified) {
+                throw SecurityException("Akun Firebase harus memiliki email terverifikasi untuk mengakses antrean.")
+                }
+            if (supabaseLinkedUid != currentUser.uid) {
+                when (val link = productionQueueRepo.linkCurrentMembership()) {
+                    is SupabaseApiResult.Success -> {
+                        supabaseLinkedUid = currentUser.uid
+                        supabaseGateway.startRealtimeIfConfigured(
+                            scope = viewModelScope,
+                            userRole = _uiState.value.activeMember?.role ?: AppRole.TECHNICIAN.name
+                        )
+                    }
+                    is SupabaseApiResult.Conflict -> throw IllegalStateException(link.message)
+                    is SupabaseApiResult.PermissionDenied -> throw SecurityException(link.message)
+                    is SupabaseApiResult.Failure -> throw IllegalStateException(link.message)
+                }
+            }
+
+            val payload = when (val result = action()) {
+                is SupabaseApiResult.Success -> result.data
+                is SupabaseApiResult.Conflict -> throw IllegalStateException(result.message)
+                is SupabaseApiResult.PermissionDenied -> throw SecurityException(result.message)
+                is SupabaseApiResult.Failure -> throw IllegalStateException(result.message)
+            }
+            val row = when (payload) {
+                is Map<*, *> -> payload.entries.associate { (key, value) -> key.toString() to value }
+                is List<*> -> (payload.firstOrNull() as? Map<*, *>)
+                    ?.entries
+                    ?.associate { (key, value) -> key.toString() to value }
+                else -> null
+            } ?: throw IllegalStateException(
+                "Server mungkin sudah menerima aksi, tetapi respons antrean tidak valid. Sinkronkan ulang sebelum mencoba lagi."
+            )
+
+            if (cloudToLocalSyncEngine.applyAuthoritativeQueueRecord(row) != CloudApplyOutcome.APPLIED) {
+                throw IllegalStateException(
+                    "Server menerima aksi, tetapi status antrean belum tersimpan di perangkat. Sinkronkan ulang."
+                )
+            }
+            succeeded = true
+            onSuccess()
+            _snackbar.tryEmit(successMessage)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val message = error.localizedMessage ?: "Aksi antrean gagal."
+            _uiState.update { it.copy(errorMessage = message) }
+            _snackbar.tryEmit(message)
+        } finally {
+            idempotencyGuard.release(mutationKey, succeeded = succeeded)
+            _uiState.update {
+                val remaining = it.inFlightMutations - mutationKey
+                it.copy(
+                    isBusy = remaining.isNotEmpty(),
+                    inFlightMutations = remaining
+                )
+            }
             }
         }
     }
@@ -1190,31 +1336,23 @@ class ReShoesViewModel(
         }
     }
 
-    // --- Task Claim, Progress & QC (Local-First) ---
+    // --- Task Claim, Progress & QC (server-authoritative queue) ---
     fun claimAssignment(assignment: WorkAssignment, technician: Technician) {
-        val actor = requireActor() ?: return
-        val globalCap = _uiState.value.settings?.maxActiveTasksPerTech ?: 3L
-        launchLocalFirstAction(
-            mutationKey = "claim_${assignment.id}",
-            successMsg = { "${assignment.shoeCode} (${assignment.stageName}) diambil oleh ${technician.name} • Menunggu sinkronisasi" }
-        ) {
-            localOpsRepo.claimAssignment(
-                assignmentId = assignment.id,
-                technician = technician,
-                actor = actor,
-                maxActiveTasks = globalCap
-            )
-        }
+        if (requireActor() == null) return
+        launchProductionQueueAction(
+            mutationKey = "queue_claim_${assignment.id}",
+            successMessage = "${assignment.shoeCode} (${assignment.stageName}) berhasil diambil oleh ${technician.name}.",
+            action = { productionQueueRepo.claim(assignment.id, technician) }
+        )
     }
 
     fun startAssignment(assignment: WorkAssignment) {
-        val actor = requireActor() ?: return
-        launchLocalFirstAction(
-            mutationKey = "start_${assignment.id}",
-            successMsg = { "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai (tersimpan di perangkat)" }
-        ) {
-            localOpsRepo.startAssignment(assignmentId = assignment.id, actor = actor)
-        }
+        if (requireActor() == null) return
+        launchProductionQueueAction(
+            mutationKey = "queue_start_${assignment.id}",
+            successMessage = "Pengerjaan ${assignment.shoeCode} - ${assignment.stageName} dimulai.",
+            action = { productionQueueRepo.start(assignment.id) }
+        )
     }
 
     fun uploadWorkPhoto(
@@ -1242,35 +1380,34 @@ class ReShoesViewModel(
         }
     }
 
-    fun submitToQc(assignment: WorkAssignment, workNotes: String, onSuccess: () -> Unit = {}) {
-        val actor = requireActor() ?: return
-        launchLocalFirstAction(
-            mutationKey = "submit_qc_${assignment.id}",
-            successMsg = {
-                onSuccess()
-                "${assignment.shoeCode} (${assignment.stageName}) dikirim ke Quality Control • Menunggu sinkronisasi"
+    fun submitToQc(
+        assignment: WorkAssignment,
+        workResult: String,
+        workNotes: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (requireActor() == null) return
+        launchProductionQueueAction(
+            mutationKey = "queue_submit_${assignment.id}",
+            successMessage = "${assignment.shoeCode} (${assignment.stageName}) dikirim ke Quality Control.",
+            onSuccess = onSuccess,
+            action = {
+                productionQueueRepo.submit(
+                    assignmentId = assignment.id,
+                    workResult = workResult,
+                    workNotes = workNotes
+                )
             }
-        ) {
-            localOpsRepo.submitAssignmentToQc(
-                assignmentId = assignment.id,
-                workNotes = workNotes,
-                actor = actor
-            )
-        }
+        )
     }
 
     fun reassignAssignment(assignment: WorkAssignment, newTech: Technician, reason: String) {
-        val actor = requireActor() ?: return
-        launchLocalFirstAction(
-            mutationKey = "reassign_${assignment.id}",
-            successMsg = { "Tugas dipindahkan ke ${newTech.name} • Menunggu sinkronisasi" }
-        ) {
-            localOpsRepo.reassignAssignment(
-                assignmentId = assignment.id,
-                newTechnician = newTech,
-                actor = actor
-            )
-        }
+        if (requireActor() == null) return
+        launchProductionQueueAction(
+            mutationKey = "queue_reassign_${assignment.id}",
+            successMessage = "Tugas ${assignment.shoeCode} dipindahkan ke ${newTech.name}.",
+            action = { productionQueueRepo.reassign(assignment.id, newTech, reason) }
+        )
     }
 
     fun processQcInspection(
@@ -1284,42 +1421,38 @@ class ReShoesViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val actor = requireActor() ?: return
-        launchLocalFirstAction(
-            mutationKey = "qc_${assignment.id}",
-            successMsg = { saved ->
-                saved.data?.let { uploadTask ->
-                    imageStorageManager.enqueueWorkPhoto(uploadTask)
-                }
+        var pendingPhoto: WorkPhotoUploadTask? = null
+        launchProductionQueueAction(
+            mutationKey = "queue_qc_${assignment.id}",
+            successMessage = if (approved) {
+                "QC disetujui. Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} dicatat oleh server."
+            } else {
+                "QC ditolak. Tugas dikembalikan ke antrean perbaikan."
+            },
+            onSuccess = {
+                pendingPhoto?.let(imageStorageManager::enqueueWorkPhoto)
                 onSuccess()
-                if (approved) "QC Disetujui! Upah ${Formatters.formatRupiah(assignment.wageSnapshotRp)} tersimpan lokal • Menunggu sinkronisasi"
-                else "QC Ditolak (Rework) tersimpan di perangkat • Menunggu sinkronisasi"
-            }
-        ) {
-            var pendingTask: WorkPhotoUploadTask? = null
-            if (evidencePhoto != null) {
-                val photoSaved = localOpsRepo.saveLocalWorkPhoto(
-                    context = appContext,
+            },
+            action = {
+                if (evidencePhoto != null) {
+                    pendingPhoto = localOpsRepo.saveLocalWorkPhoto(
+                        context = appContext,
+                        assignmentId = assignment.id,
+                        photoType = PhotoType.QC_EVIDENCE,
+                        prepared = evidencePhoto,
+                        caption = if (approved) "Bukti QC Disetujui" else "Bukti QC Rework",
+                        actor = actor
+                    ).data
+                }
+                productionQueueRepo.review(
                     assignmentId = assignment.id,
-                    photoType = PhotoType.QC_EVIDENCE,
-                    prepared = evidencePhoto,
-                    caption = if (approved) "Bukti QC Disetujui" else "Bukti QC Rework",
-                    actor = actor
+                    approved = approved,
+                    notes = notes,
+                    rejectionReason = rejectionReason,
+                    evidencePhotoId = pendingPhoto?.photoId
                 )
-                pendingTask = photoSaved.data
             }
-            val qcSaved = localOpsRepo.processQcInspection(
-                assignmentId = assignment.id,
-                approved = approved,
-                notes = notes,
-                rejectionReason = rejectionReason,
-                actor = actor
-            )
-            LocalSaveResult(
-                data = pendingTask,
-                localSaveDurationMs = qcSaved.localSaveDurationMs,
-                queuedOperationIds = qcSaved.queuedOperationIds
-            )
-        }
+        )
     }
 
     // --- Master Templates, Technicians, Settings, Payroll, Archive ---

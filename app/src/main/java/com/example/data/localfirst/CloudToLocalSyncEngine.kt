@@ -1,17 +1,21 @@
 package com.example.data.localfirst
 
+import androidx.room.withTransaction
 import com.example.data.local.InventoryItemEntity
 import com.example.data.local.InventoryMovementEntity
 import com.example.data.local.JsonCodec
 import com.example.data.local.OfflineSyncStatus
 import com.example.data.local.OrderEntity
 import com.example.data.local.OwnerOperatingExpenseEntity
+import com.example.data.local.QcInspectionEntity
 import com.example.data.local.ReShoesDatabase
 import com.example.data.local.ServiceCatalogItemEntity
 import com.example.data.local.ServiceTemplateEntity
 import com.example.data.local.ShoeEntity
+import com.example.data.local.StageProgressHistoryEntity
 import com.example.data.local.SystemSettingsEntity
 import com.example.data.local.TechnicianEntity
+import com.example.data.local.TechnicianEarningEntity
 import com.example.data.local.WorkAssignmentEntity
 import com.example.data.supabase.SupabaseApiResult
 import com.example.data.supabase.SupabaseRealtimeEvent
@@ -47,6 +51,7 @@ class CloudToLocalSyncEngine(
     private val dao get() = db.dao()
     private val invDao get() = db.inventoryAndCatalogDao()
     private val ownerDao get() = db.ownerFinancialDao()
+    private val posDao get() = db.posOperationsDao()
     private val pendingDao get() = db.pendingSyncDao()
 
     suspend fun applyRealtimeEvent(event: SupabaseRealtimeEvent): CloudApplyOutcome = withContext(Dispatchers.IO) {
@@ -79,6 +84,35 @@ class CloudToLocalSyncEngine(
 
         applyUpsertRow(event.table, record, incomingUpdatedAt)
     }
+
+    suspend fun applyAuthoritativeQueueRecord(record: Map<String, Any?>): CloudApplyOutcome =
+        withContext(Dispatchers.IO) {
+            val recordId = record["legacy_id"]?.toString()
+                ?: return@withContext CloudApplyOutcome.IGNORED_UNSUPPORTED
+            db.withTransaction {
+                val activeLocal = pendingDao.findActiveLocalMutation(
+                    OutboxTables.WORK_ASSIGNMENTS,
+                    recordId
+                )
+                if (activeLocal != null) {
+                    pendingDao.updateOperationState(
+                        id = activeLocal.id,
+                        status = OfflineSyncStatus.CONFLICT.name,
+                        retryCount = activeLocal.retryCount,
+                        httpStatus = 409,
+                        error = "Server queue state changed while an older local task mutation was pending.",
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+                applyUpsertRow(
+                    table = OutboxTables.WORK_ASSIGNMENTS,
+                    row = record,
+                    incomingUpdatedAt = parseIsoMillis(record["updated_at"])
+                        ?: System.currentTimeMillis(),
+                    forceOverwrite = true
+                )
+            }
+        }
 
     /**
      * Pulls latest authoritative row from Supabase when user resolves a conflict by choosing
@@ -117,6 +151,8 @@ class CloudToLocalSyncEngine(
             OutboxTables.ORDERS -> dao.deleteOrdersByIds(listOf(recordId))
             OutboxTables.SHOES -> dao.deleteShoesByIds(listOf(recordId))
             OutboxTables.WORK_ASSIGNMENTS -> dao.deleteAssignmentsByIds(listOf(recordId))
+            OutboxTables.QC_INSPECTIONS -> dao.deleteQcInspectionsByIds(listOf(recordId))
+            OutboxTables.STAGE_PROGRESS_HISTORY -> posDao.deleteStageProgressHistoryByIds(listOf(recordId))
             OutboxTables.SERVICE_CATALOG_ITEMS -> invDao.deleteCatalogItemsByIds(listOf(recordId))
             OutboxTables.INVENTORY_ITEMS -> invDao.deleteInventoryItemsByIds(listOf(recordId))
             OutboxTables.OWNER_OPERATING_EXPENSES -> ownerDao.deleteOperatingExpenseById(recordId)
@@ -160,7 +196,9 @@ class CloudToLocalSyncEngine(
                 paymentStatus = row.str("payment_status", local?.paymentStatus ?: "UNPAID"),
                 paymentMethod = row.nullableStr("payment_method") ?: local?.paymentMethod,
                 orderSource = row.str("order_source", local?.orderSource ?: "POS_COUNTER"),
-                recognizedAtMillis = parseIsoMillis(row["recognized_at"]) ?: local?.recognizedAtMillis
+                recognizedAtMillis = parseIsoMillis(row["recognized_at"]) ?: local?.recognizedAtMillis,
+                globalQueueNumber = row.longNullable("global_queue_number", local?.globalQueueNumber),
+                queueReceivedAtMillis = parseIsoMillis(row["queue_received_at"]) ?: local?.queueReceivedAtMillis
             )
             dao.upsertOrder(entity)
             CloudApplyOutcome.APPLIED
@@ -232,22 +270,95 @@ class CloudToLocalSyncEngine(
                 requirePhotoProcess = row.boolVal("require_photo_process", local?.requirePhotoProcess ?: false),
                 requirePhotoAfter = row.boolVal("require_photo_after", local?.requirePhotoAfter ?: true),
                 status = row.str("status", local?.status ?: "WAITING"),
-                technicianId = row.nullableStr("technician_legacy_id") ?: local?.technicianId,
-                technicianName = row.nullableStr("technician_name") ?: local?.technicianName,
-                assignedToAccountId = row.nullableStr("assigned_to_uid") ?: local?.assignedToAccountId,
+                technicianId = row.nullableStrOrLocal("technician_legacy_id", local?.technicianId),
+                technicianName = row.nullableStrOrLocal("technician_name", local?.technicianName),
+                assignedToAccountId = row.nullableStrOrLocal("assigned_to_uid", local?.assignedToAccountId),
                 workNotes = row.nullableStr("work_notes") ?: local?.workNotes,
-                qcRejectionReason = row.nullableStr("qc_rejection_reason") ?: local?.qcRejectionReason,
+                qcRejectionReason = row.nullableStrOrLocal("qc_rejection_reason", local?.qcRejectionReason),
                 reworkCount = row.longVal("rework_count", local?.reworkCount ?: 0L),
                 photoCount = row.longVal("photo_count", local?.photoCount ?: 0L),
                 archived = row.boolVal("archived", local?.archived ?: false),
                 archiveBatchId = row.nullableStr("archive_batch_id") ?: local?.archiveBatchId,
                 deadlineMillis = parseIsoMillis(row["deadline_at"]) ?: local?.deadlineMillis ?: incomingUpdatedAt,
-                startedAtMillis = parseIsoMillis(row["started_at"]) ?: local?.startedAtMillis,
-                completedAtMillis = parseIsoMillis(row["completed_at"]) ?: local?.completedAtMillis,
+                startedAtMillis = row.longNullable("started_at", local?.startedAtMillis),
+                completedAtMillis = row.longNullable("completed_at", local?.completedAtMillis),
                 createdAt = parseIsoMillis(row["created_at"]) ?: local?.createdAt ?: incomingUpdatedAt,
-                updatedAt = incomingUpdatedAt
+                updatedAt = incomingUpdatedAt,
+                stageQueueNumber = row.longNullable("stage_queue_number", local?.stageQueueNumber),
+                queueEligibleAtMillis = row.longNullable("queue_eligible_at", local?.queueEligibleAtMillis),
+                queueBlocksFollowing = row.boolVal("queue_blocks_following", local?.queueBlocksFollowing ?: false),
+                claimedAtMillis = row.longNullable("claimed_at", local?.claimedAtMillis),
+                workResult = row.nullableStrOrLocal("work_result", local?.workResult)
             )
             dao.upsertAssignment(entity)
+            CloudApplyOutcome.APPLIED
+        }
+
+        OutboxTables.QC_INSPECTIONS -> {
+            val id = row["legacy_id"]?.toString() ?: return CloudApplyOutcome.IGNORED_UNSUPPORTED
+            val entity = QcInspectionEntity(
+                id = id,
+                assignmentId = row.str("assignment_legacy_id", ""),
+                shoeId = row.str("shoe_legacy_id", ""),
+                shoeCode = row.str("shoe_code", ""),
+                serviceName = row.str("service_name", ""),
+                stageName = row.str("stage_name", ""),
+                technicianId = row.str("technician_legacy_id", ""),
+                technicianName = row.str("technician_name", ""),
+                inspectorId = row.str("inspector_id", ""),
+                inspectorName = row.str("inspector_name", ""),
+                result = row.str("result", ""),
+                notes = row.nullableStr("notes"),
+                rejectionReason = row.nullableStr("rejection_reason"),
+                evidencePhotoId = row.nullableStr("evidence_photo_id"),
+                createdAt = parseIsoMillis(row["created_at"]) ?: incomingUpdatedAt
+            )
+            dao.upsertQcInspections(listOf(entity))
+            CloudApplyOutcome.APPLIED
+        }
+
+        OutboxTables.STAGE_PROGRESS_HISTORY -> {
+            val id = row["legacy_id"]?.toString() ?: return CloudApplyOutcome.IGNORED_UNSUPPORTED
+            val entity = StageProgressHistoryEntity(
+                id = id,
+                orderId = row.str("order_legacy_id", ""),
+                orderNumber = row.str("order_number", ""),
+                shoeId = row.str("shoe_legacy_id", ""),
+                shoeCode = row.str("shoe_code", ""),
+                assignmentId = row.str("assignment_legacy_id", ""),
+                stageCode = row.str("stage_code", ""),
+                stageName = row.str("stage_name", ""),
+                previousStatus = row.str("previous_status", ""),
+                newStatus = row.str("new_status", ""),
+                actorId = row.str("actor_uid", ""),
+                actorName = row.str("actor_name", ""),
+                notes = row.nullableStr("notes"),
+                whatsappEventKey = row.nullableStr("whatsapp_event_key"),
+                createdAt = parseIsoMillis(row["created_at"]) ?: incomingUpdatedAt
+            )
+            posDao.upsertStageProgressHistoryList(listOf(entity))
+            CloudApplyOutcome.APPLIED
+        }
+
+        OutboxTables.TECHNICIAN_EARNINGS -> {
+            val id = row["legacy_id"]?.toString() ?: return CloudApplyOutcome.IGNORED_UNSUPPORTED
+            val entity = TechnicianEarningEntity(
+                id = id,
+                technicianId = row.str("technician_legacy_id", ""),
+                technicianName = row.str("technician_name", ""),
+                assignmentId = row.str("assignment_legacy_id", ""),
+                shoeId = row.str("shoe_legacy_id", ""),
+                shoeCode = row.str("shoe_code", ""),
+                serviceName = row.str("service_name", ""),
+                stageName = row.str("stage_name", ""),
+                amountRp = row.longVal("amount_rp", 0L),
+                periodMonth = row.str("period_month", ""),
+                payrollId = row.nullableStr("payroll_legacy_id"),
+                paidStatus = row.str("paid_status", "UNPAID"),
+                earnedAtMillis = parseIsoMillis(row["earned_at"]) ?: incomingUpdatedAt,
+                createdAt = parseIsoMillis(row["created_at"]) ?: incomingUpdatedAt
+            )
+            dao.upsertEarnings(listOf(entity))
             CloudApplyOutcome.APPLIED
         }
 
@@ -435,6 +546,19 @@ class CloudToLocalSyncEngine(
 
     private fun Map<String, Any?>.nullableStr(key: String): String? =
         this[key]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+
+    private fun Map<String, Any?>.nullableStrOrLocal(key: String, local: String?): String? =
+        if (containsKey(key)) nullableStr(key) else local
+
+    private fun Map<String, Any?>.longNullable(key: String, local: Long?): Long? {
+        if (!containsKey(key)) return local
+        return when (val value = this[key]) {
+            null -> null
+            is Number -> value.toLong()
+            is String -> value.toLongOrNull() ?: parseIsoMillis(value)
+            else -> null
+        }
+    }
 
     private fun Map<String, Any?>.longVal(key: String, default: Long): Long = when (val v = this[key]) {
         is Number -> v.toLong()

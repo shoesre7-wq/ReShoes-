@@ -101,7 +101,7 @@ fun TasksScreen(
     uiState: ReShoesUiState,
     onStartTask: (WorkAssignment) -> Unit,
     onUploadPhoto: (WorkAssignment, PhotoType, PreparedWorkPhoto, String) -> Unit,
-    onSubmitToQc: (WorkAssignment, String, () -> Unit) -> Unit,
+    onSubmitToQc: (WorkAssignment, String, String, () -> Unit) -> Unit,
     onReassignTask: (WorkAssignment, Technician, String) -> Unit,
     onRecordWhatsAppLog: (
         eventKey: String,
@@ -301,9 +301,9 @@ fun TasksScreen(
             },
             onRetryWorkPhoto = onRetryWorkPhoto,
             onRetryOrderPhoto = onRetryOrderPhoto,
-            onSubmitToQc = { notes ->
+            onSubmitToQc = { workResult, notes ->
                 val submitted = selectedAssignment
-                onSubmitToQc(submitted, notes) {
+                onSubmitToQc(submitted, workResult, notes) {
                     selectedAssignmentId = null
                     stageWhatsAppAssignment = submitted
                 }
@@ -454,13 +454,15 @@ private fun TaskDetailDialog(
     onUploadPhoto: (PhotoType, PreparedWorkPhoto, String) -> Unit,
     onRetryWorkPhoto: (WorkPhoto) -> Unit,
     onRetryOrderPhoto: (OrderPhoto) -> Unit,
-    onSubmitToQc: (String) -> Unit,
+    onSubmitToQc: (String, String) -> Unit,
     onReassign: (Technician, String) -> Unit,
     onPhotoClick: (WorkPhoto) -> Unit,
     onOrderPhotoClick: (OrderPhoto) -> Unit,
     onOpenStageWhatsApp: () -> Unit
 ) {
     val context = LocalContext.current
+    var workResult by remember(assignment.id) { mutableStateOf(assignment.workResult.orEmpty()) }
+    var workResultError by remember(assignment.id) { mutableStateOf(false) }
     var workNotes by remember(assignment.id) { mutableStateOf(assignment.workNotes ?: "") }
     var selectedPhotoType by remember { mutableStateOf(PhotoType.BEFORE) }
     var showReassignDialog by remember { mutableStateOf(false) }
@@ -703,6 +705,28 @@ private fun TaskDetailDialog(
                 }
 
                 OutlinedTextField(
+                    value = workResult,
+                    onValueChange = {
+                        workResult = it
+                        workResultError = false
+                    },
+                    label = { Text("Ringkasan hasil pengerjaan") },
+                    placeholder = { Text("Jelaskan hasil pekerjaan sebelum dikirim ke QC...") },
+                    enabled = canWork,
+                    minLines = 2,
+                    colors = reShoesInputColors(),
+                    shape = RoundedCornerShape(AppRadius.Lg),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (workResultError) {
+                    Text(
+                        text = "Ringkasan minimal 8 karakter diperlukan untuk mengirim ke QC.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AppColors.Error
+                    )
+                }
+
+                OutlinedTextField(
                     value = workNotes,
                     onValueChange = { workNotes = it },
                     label = { Text("Catatan Teknisi") },
@@ -760,7 +784,15 @@ private fun TaskDetailDialog(
                     }
                 }
 
-                if (canReassign && technicians.size > 1 && assignment.status != AssignmentStatus.APPROVED.name) {
+                if (
+                    canReassign &&
+                    technicians.size > 1 &&
+                    assignment.status in listOf(
+                        AssignmentStatus.WAITING.name,
+                        AssignmentStatus.CLAIMED.name,
+                        AssignmentStatus.REWORK.name
+                    )
+                ) {
                     TextButton(
                         onClick = { showReassignDialog = true },
                         modifier = Modifier.align(Alignment.End)
@@ -782,7 +814,13 @@ private fun TaskDetailDialog(
                 PrimaryButton(
                     text = "Kirim ke QC",
                     icon = Icons.Outlined.Send,
-                    onClick = { onSubmitToQc(workNotes) },
+                    onClick = {
+                        if (workResult.trim().length < 8) {
+                            workResultError = true
+                        } else {
+                            onSubmitToQc(workResult.trim(), workNotes)
+                        }
+                    },
                     modifier = Modifier.testTag("submit_to_qc_button")
                 )
             } else {
