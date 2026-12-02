@@ -30,16 +30,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle
-        if: steps.check.outputs.has_gradle == 'true'
-        uses: gradle/actions/setup-gradle@v6
-
       - name: Ensure gradlew is executable and LF-formatted
         if: steps.check.outputs.has_gradle == 'true'
         shell: bash
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
+
+      - name: Set up Gradle
+        if: steps.check.outputs.has_gradle == 'true'
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Build Debug APK
         if: steps.check.outputs.has_gradle == 'true'
